@@ -1,5 +1,6 @@
 package com.quantumai.customer.security;
 
+import com.quantumai.customer.filter.CompanyTimeZoneFilter;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -23,6 +24,7 @@ public class SecurityConfiguration {
 
   private final JwtAuthenticationFilter jwtAuthFilter;
   private final JwtAdminAuthenticationFilter jwtAdminAuthFilter;
+  private final CompanyTimeZoneFilter companyTimeZoneFilter;
 
   @Autowired
   @Qualifier("customerAuthProvider")
@@ -47,6 +49,7 @@ public class SecurityConfiguration {
                     "/customer/addUser",
                     "/customer/accountInfo/**",
                     "/customer/working/**",
+                    "/customer/send-verification-email/**",
                     "/users/invite/getUser/**",
                     "/customer/authenticate/**",
                     "/customer/addLoggedIn/**",
@@ -104,7 +107,9 @@ public class SecurityConfiguration {
 
             // Add JWT filters based on the role paths
             .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)
-            .addFilterBefore(jwtAdminAuthFilter, UsernamePasswordAuthenticationFilter.class);
+            .addFilterBefore(jwtAdminAuthFilter, UsernamePasswordAuthenticationFilter.class)
+            // After auth so companyId can be resolved from the logged-in user when needed
+            .addFilterAfter(companyTimeZoneFilter, JwtAuthenticationFilter.class);
 
     return http.build();
   }

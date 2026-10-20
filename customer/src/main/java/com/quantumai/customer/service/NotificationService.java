@@ -143,6 +143,7 @@ public class NotificationService {
         userNotificationList.forEach((userNotification -> {
             userNotification.setRead(true);
             userNotification.setReadAt(LocalDateTime.now());
+
         }));
         userNotificationRepository.saveAll(userNotificationList);
     }

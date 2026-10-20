@@ -11,6 +11,9 @@ import java.util.Map;
 
 public interface AuditService {
 
+    /** True when the company has an active Scale plan (new audit logs are recorded). */
+    boolean isAuditEnabled(Long companyId);
+
     /**
      * Log a create action for any module.
      */

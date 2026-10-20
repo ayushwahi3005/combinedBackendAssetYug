@@ -12,6 +12,7 @@ import com.quantumai.customer.entity.IdGenerator.CompanyCustomerIdTable;
 import com.quantumai.customer.exception.*;
 import com.quantumai.customer.repository.*;
 import com.quantumai.customer.security.JwtService;
+import com.quantumai.customer.util.CompanyTimeZoneUtils;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -932,7 +933,9 @@ public class CustomerServiceImpl implements CustomerService {
   public Page<ImportHistoryDTO> getImportHistoryList(Long companyId, int page, int size) {
     //		Pageable pageable = PageRequest.of(page, size);
     Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "date"));
-    return importHistoryRepository.findByCompanyId(companyId, pageable);
+    String timeZone = resolveCompanyTimeZone(companyId);
+    return importHistoryRepository.findByCompanyId(companyId, pageable)
+        .map(dto -> formatImportHistoryDates(dto, timeZone));
   }
 
   @Override
@@ -980,13 +983,33 @@ public class CustomerServiceImpl implements CustomerService {
   public Page<ImportHistoryDTO> getImportHistoryListWithDateFilter(Long companyId, int pageNumber, int pageSize, String startDate, String endDate) {
     Pageable pageable = PageRequest.of(pageNumber, pageSize, Sort.by(Sort.Direction.DESC, "date"));
 
-    LocalDateTime startDateTime = LocalDate.parse(startDate).atStartOfDay();
-    LocalDateTime endDateTime = LocalDate.parse(endDate).plusDays(1).atStartOfDay();
+    String timeZone = companyInformationRepository.findById(companyId)
+        .map(CompanyInformation::getTimeZone)
+        .filter(tz -> tz != null && !tz.isBlank())
+        .orElse(CompanyTimeZoneUtils.UTC.getId());
 
-    log.info("Parsed Start DateTime: {}", startDateTime);
-    log.info("Parsed End DateTime: {}", endDateTime);
+    LocalDate start = LocalDate.parse(startDate);
+    LocalDate end = LocalDate.parse(endDate);
+    LocalDateTime startDateTime = CompanyTimeZoneUtils.toUtc(start.atStartOfDay(), timeZone);
+    LocalDateTime endDateTime = CompanyTimeZoneUtils.toUtc(end.plusDays(1).atStartOfDay(), timeZone);
 
-    return importHistoryRepository.findByCompanyIdAndDateBetween(companyId, startDateTime, endDateTime, pageable);
+    log.info("Import history filter UTC range: {} to {} (company tz: {})", startDateTime, endDateTime, timeZone);
+
+    return importHistoryRepository.findByCompanyIdAndDateBetween(companyId, startDateTime, endDateTime, pageable)
+        .map(dto -> formatImportHistoryDates(dto, timeZone));
+  }
+
+  private String resolveCompanyTimeZone(Long companyId) {
+    return companyInformationRepository.findById(companyId)
+        .map(CompanyInformation::getTimeZone)
+        .filter(tz -> tz != null && !tz.isBlank())
+        .orElse(CompanyTimeZoneUtils.UTC.getId());
+  }
+
+  private ImportHistoryDTO formatImportHistoryDates(ImportHistoryDTO dto, String timeZone) {
+    dto.setDateFormatted(
+        CompanyTimeZoneUtils.formatImportHistoryDateForResponse(dto.getDate(), timeZone));
+    return dto;
   }
   private LocalDateTime parseToLocalDateTime(String dateString) {
     try {

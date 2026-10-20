@@ -22,6 +22,7 @@ import com.quantumai.customer.service.CompanyCustomerService;
 import com.quantumai.customer.service.CustomerService;
 import com.quantumai.customer.service.TrialService;
 import com.quantumai.customer.util.CustomerImportUtils;
+import com.quantumai.customer.util.CompanyTimeZoneUtils;
 import com.quantumai.customer.util.PhoneUtils;
 import io.micrometer.common.util.StringUtils;
 import jakarta.annotation.PostConstruct;
@@ -734,7 +735,7 @@ public class CompanyCustomerAPI {
 
     boolean isInProgress = importHistoryRepository
             .findTopByCompanyIdAndStatusAndRecordTypeOrderByDateDesc(companyId, "In-Progress", ImportHistoryRecordType.ADDCUSTOMER)
-            .map(h -> h.getDate().isAfter(LocalDateTime.now().minusMinutes(30))) // stale-lock guard
+            .map(h -> h.getDate().isAfter(CompanyTimeZoneUtils.nowUtc().minusMinutes(30))) // stale-lock guard
             .orElse(false);
 
     if (isInProgress) {
@@ -747,12 +748,12 @@ public class CompanyCustomerAPI {
     importHistoryDTO.setFileName(file.getOriginalFilename());
     importHistoryDTO.setRecordType(ImportHistoryRecordType.ADDCUSTOMER);
     importHistoryDTO.setExecutedBy(email);
-    importHistoryDTO.setDate(LocalDateTime.now());
+    importHistoryDTO.setDate(CompanyTimeZoneUtils.nowUtc());
     importHistoryDTO.setStatus("In-Progress");
     importHistoryDTO.setCompanyId(companyId);
     System.out.println("===========>");
     System.out.println(importHistoryDTO);
-    importHistoryDTO.setDate(LocalDateTime.now());
+    importHistoryDTO.setDate(CompanyTimeZoneUtils.nowUtc());
     importHistoryDTO.setComplete(0L);
     importHistoryDTO = customerService.addImportHistory(importHistoryDTO);
 
@@ -910,6 +911,12 @@ public class CompanyCustomerAPI {
                 if (StringUtils.isBlank(cellValue)) {
                   companyCustomerDTO.setEmail("");
                 } else {
+                  if (!CustomerImportUtils.isValidImportEmail(cellValue)) {
+                    errorDesc.append("INVALID EMAIL: Please enter a valid email address. Example: user@example.com");
+                    errorFlag = 1;
+                    errorCellMap.put(j + 1, true);
+                    break;
+                  }
                   Optional<CompanyCustomer> myCustomer = companyCustomerRepository
                           .findByEmailAndCompanyId(cellValue, companyCustomerDTO.getCompanyId());
                   if (myCustomer.isPresent()) {
@@ -1142,7 +1149,7 @@ public class CompanyCustomerAPI {
 
         ind++;
         currCount++;
-        importHistoryDTO.setDate(LocalDateTime.now());
+        importHistoryDTO.setDate(CompanyTimeZoneUtils.nowUtc());
         long complete = (currCount * 100L) / (totalCount);
         importHistoryDTO.setComplete(complete);
         importHistoryDTO = customerService.addImportHistory(importHistoryDTO);
@@ -1264,7 +1271,7 @@ public class CompanyCustomerAPI {
 
     boolean isInProgress = importHistoryRepository
             .findTopByCompanyIdAndStatusAndRecordTypeOrderByDateDesc(companyId, "In-Progress", ImportHistoryRecordType.UPDATECUSTOMER)
-            .map(h -> h.getDate().isAfter(LocalDateTime.now().minusMinutes(30))) // stale-lock guard
+            .map(h -> h.getDate().isAfter(CompanyTimeZoneUtils.nowUtc().minusMinutes(30))) // stale-lock guard
             .orElse(false);
 
     if (isInProgress) {
@@ -1277,12 +1284,12 @@ public class CompanyCustomerAPI {
     importHistoryDTO.setFileName(file.getOriginalFilename());
     importHistoryDTO.setRecordType(ImportHistoryRecordType.UPDATECUSTOMER);
     importHistoryDTO.setExecutedBy(email);
-    importHistoryDTO.setDate(LocalDateTime.now());
+    importHistoryDTO.setDate(CompanyTimeZoneUtils.nowUtc());
     importHistoryDTO.setStatus("In-Progress");
     importHistoryDTO.setCompanyId(companyId);
     System.out.println("===========>");
     System.out.println(importHistoryDTO);
-    importHistoryDTO.setDate(LocalDateTime.now());
+    importHistoryDTO.setDate(CompanyTimeZoneUtils.nowUtc());
     importHistoryDTO.setComplete(0L);
     importHistoryDTO = customerService.addImportHistory(importHistoryDTO);
 
@@ -1442,6 +1449,13 @@ public class CompanyCustomerAPI {
               if (CustomerImportUtils.isBlank(cellValue)) {
                 companyCustomerDTO.setEmail("");
               } else {
+                if (!CustomerImportUtils.isValidImportEmail(cellValue)) {
+                  CustomerImportUtils.appendImportError(errorDesc,
+                          "INVALID EMAIL: Please enter a valid email address. Example: user@example.com");
+                  errorFlag = 1;
+                  errorCellMap.put(j + 1, true);
+                  break;
+                }
                 Optional<CompanyCustomer> duplicateCustomer = companyCustomerRepository
                         .findByEmailAndCompanyId(cellValue, companyId);
                 if (duplicateCustomer.isPresent()
@@ -1588,7 +1602,7 @@ public class CompanyCustomerAPI {
 
         ind++;
         currCount++;
-        importHistoryDTO.setDate(LocalDateTime.now());
+        importHistoryDTO.setDate(CompanyTimeZoneUtils.nowUtc());
         long complete = (totalCount == 0) ? 100 : (currCount * 100L) / totalCount;
         importHistoryDTO.setComplete(complete);
         importHistoryDTO = customerService.addImportHistory(importHistoryDTO);
@@ -2096,6 +2110,9 @@ public class CompanyCustomerAPI {
       return;
     }
     if (Objects.equals(oldValue, extraFieldsDTO.getValue())) {
+      return;
+    }
+    if (oldValue == null || oldValue.isBlank()) {
       return;
     }
     companyCustomerRepository.findById(extraFieldsDTO.getCompanyCustomerId()).ifPresent(customer -> {

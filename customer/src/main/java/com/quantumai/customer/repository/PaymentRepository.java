@@ -13,5 +13,9 @@ public interface PaymentRepository extends MongoRepository<Payment, String>, Com
   Optional<Payment> findByPaymentId(String id);
   List<Payment> findByCompanyIdAndPaymentStatusOrderByTransactionDateDesc(Long id, PaymentStatus status);
 
+  List<Payment> findByPaymentStatus(PaymentStatus status);
+
+  long countByPaymentStatus(PaymentStatus status);
+
   public void deleteByCompanyId(Long companyId);
 }

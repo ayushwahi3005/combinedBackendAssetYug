@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.quantumai.customer.dto.*;
 import com.quantumai.customer.entity.*;
+import com.quantumai.customer.entity.enums.InspectionInstanceStatus;
 import com.quantumai.customer.entity.IdGenerator.*;
 import com.quantumai.customer.entity.IdGenerator.AssetIdTable;
 import com.quantumai.customer.exception.AssetExtraFieldDeletionException;
@@ -15,13 +16,16 @@ import com.quantumai.customer.exception.CategoryException;
 import com.quantumai.customer.exception.ExtraFieldAlreadyPresentException;
 import com.quantumai.customer.repository.*;
 import com.quantumai.customer.util.AdvanceFilterUtils;
+import com.quantumai.customer.util.CompanyTimeZoneUtils;
 import com.quantumai.customer.util.LocationHierarchyUtil;
 
 import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -108,6 +112,10 @@ public class AssetsServiceImpl implements AssetsService {
 
   @Autowired
   private AssetUniqueFieldConfigurationRepository assetUniqueFieldConfigurationRepository;
+
+  @Autowired private CompanyInformationRepository companyInformationRepository;
+
+  @Autowired private AssetInspectionFrequencyRepository assetInspectionFrequencyRepository;
 
   private static final String SEQ_ID = "asset_category_sequence";
   LocalDateTime localDateTime;
@@ -593,11 +601,11 @@ public class AssetsServiceImpl implements AssetsService {
       checkInOut.setCompanyId(checkInDTO.getCompanyId());
       AssetCheckInOutDetails checkInOutDetails = new AssetCheckInOutDetails();
       checkInOutDetails.setStatus(checkInDTO.getStatus());
-      checkInOutDetails.setDate(checkInDTO.getDate());
+      checkInOutDetails.setDate(resolveCheckInActionDate(checkInDTO));
       checkInOutDetails.setEmployee(checkInDTO.getEmployee());
       checkInOutDetails.setLocation(checkInDTO.getLocation());
       checkInOutDetails.setNotes(checkInDTO.getNotes());
-      checkInOutDetails.setUpdateTime(LocalDateTime.now());
+      checkInOutDetails.setUpdateTime(CompanyTimeZoneUtils.nowUtc());
       checkInOutDetails.setUserLatitude(checkInDTO.getUserLatitude());
       checkInOutDetails.setUserLongitude(checkInDTO.getUserLongitude());
       checkInOutDetails.setIpAddress(checkInDTO.getIpAddress());
@@ -618,7 +626,7 @@ public class AssetsServiceImpl implements AssetsService {
                 List<AssetCheckInOutDetails> checkInOutDetailsList = x.getDetailsList();
                 AssetCheckInOutDetails checkInOutDetails = new AssetCheckInOutDetails();
                 checkInOutDetails.setStatus(checkInDTO.getStatus());
-                checkInOutDetails.setDate(checkInDTO.getDate());
+                checkInOutDetails.setDate(resolveCheckInActionDate(checkInDTO));
                 checkInOutDetails.setEmployee(checkInDTO.getEmployee());
                 checkInOutDetails.setLocation(checkInDTO.getLocation());
                 checkInOutDetails.setNotes(checkInDTO.getNotes());
@@ -626,7 +634,7 @@ public class AssetsServiceImpl implements AssetsService {
                 checkInOutDetails.setUserLongitude(checkInDTO.getUserLongitude());
                   checkInOutDetails.setIpAddress(checkInDTO.getIpAddress());
                   checkInOutDetails.setUserLocation(checkInDTO.getUserLocation());
-                checkInOutDetails.setUpdateTime(LocalDateTime.now());
+                checkInOutDetails.setUpdateTime(CompanyTimeZoneUtils.nowUtc());
                 checkInOutDetailsList.add(checkInOutDetails);
                 x.setDetailsList(checkInOutDetailsList);
                 checkInOutRepository.save(x);
@@ -651,7 +659,18 @@ public class AssetsServiceImpl implements AssetsService {
     List<AssetCheckInOutDetailsDTO> myList = checkInOutDTOList.get(0).getDetailsList();
 
     //		Collections.reverse(myList);
-    myList.sort((d1, d2) -> d2.getUpdateTime().compareTo(d1.getUpdateTime()));
+    myList.sort((d1, d2) -> {
+      if (d1.getDate() == null && d2.getDate() == null) {
+        return 0;
+      }
+      if (d1.getDate() == null) {
+        return 1;
+      }
+      if (d2.getDate() == null) {
+        return -1;
+      }
+      return d2.getDate().compareTo(d1.getDate());
+    });
 
     checkInOutDTOList.get(0).setDetailsList(myList);
     //		Collections.reverse(checkInOutDTOList);
@@ -670,16 +689,16 @@ public class AssetsServiceImpl implements AssetsService {
 
     List<AssetCheckInOutDetails> details = new ArrayList<>(checkInOutOptional.get().getDetailsList());
     details.sort((d1, d2) -> {
-      if (d1.getUpdateTime() == null && d2.getUpdateTime() == null) {
+      if (d1.getDate() == null && d2.getDate() == null) {
         return 0;
       }
-      if (d1.getUpdateTime() == null) {
+      if (d1.getDate() == null) {
         return 1;
       }
-      if (d2.getUpdateTime() == null) {
+      if (d2.getDate() == null) {
         return -1;
       }
-      return d2.getUpdateTime().compareTo(d1.getUpdateTime());
+      return d2.getDate().compareTo(d1.getDate());
     });
 
     long totalRecords = details.size();
@@ -1844,7 +1863,7 @@ public class AssetsServiceImpl implements AssetsService {
     @Override
   public void addAssetInspectionInstance(
       AssetCategoryInspectionInstance assetCategoryInspectionInstance) {
-      LocalDateTime now = LocalDateTime.now();
+      LocalDateTime now = CompanyTimeZoneUtils.nowUtc();
       boolean isNew = assetCategoryInspectionInstance.getId() == null
               || assetCategoryInspectionInstance.getId().isEmpty();
 
@@ -1877,17 +1896,70 @@ public class AssetsServiceImpl implements AssetsService {
       }
 
     assetCategoryInspectionInstanceRepository.save(assetCategoryInspectionInstance);
+    updateInspectionFrequencyOnComplete(assetCategoryInspectionInstance);
   }
 
   @Override
   public void updateAssetInspectionInstance(AssetCategoryInspectionInstance assetCategoryInspection) {
-    LocalDateTime now = LocalDateTime.now();
+    LocalDateTime now = CompanyTimeZoneUtils.nowUtc();
     assetCategoryInspectionInstanceRepository.findById(assetCategoryInspection.getId()).ifPresent((data)->{
       assetCategoryInspection.setAssetCategoryInspectionInstanceId(data.getAssetCategoryInspectionInstanceId());
       assetCategoryInspection.setCreatedAt(data.getCreatedAt() != null ? data.getCreatedAt() : now);
     });
     assetCategoryInspection.setUpdatedAt(now);
       assetCategoryInspectionInstanceRepository.save(assetCategoryInspection);
+      updateInspectionFrequencyOnComplete(assetCategoryInspection);
+  }
+
+  private void updateInspectionFrequencyOnComplete(AssetCategoryInspectionInstance instance) {
+    if (instance == null
+        || instance.getStatus() != InspectionInstanceStatus.COMPLETED
+        || instance.getAssetId() == null
+        || instance.getAssetId().isBlank()) {
+      return;
+    }
+
+    Set<String> templateIds = new LinkedHashSet<>();
+    if (instance.getSelectedItemList() != null) {
+      for (SelectedItem item : instance.getSelectedItemList()) {
+        if (item.getId() != null && !item.getId().isBlank()) {
+          templateIds.add(item.getId());
+        }
+      }
+    }
+    if (templateIds.isEmpty()
+        && instance.getAssetCategoryInspectionId() != null
+        && !instance.getAssetCategoryInspectionId().isBlank()) {
+      templateIds.add(instance.getAssetCategoryInspectionId());
+    }
+    if (templateIds.isEmpty()) {
+      return;
+    }
+
+    String completedOn = LocalDate.now(companyZone(instance.getCompanyId())).toString();
+    for (String templateId : templateIds) {
+      List<AssetInspectionFrequency> frequencies =
+          assetInspectionFrequencyRepository.findByAssetIdAndInspectionTemplateId(
+              instance.getAssetId(), templateId);
+      for (AssetInspectionFrequency frequency : frequencies) {
+        frequency.setLastInspectionDate(completedOn);
+        if (frequency.getNumberOfDays() != null && frequency.getNumberOfDays() > 0) {
+          frequency.setNextInspectionDate(
+              LocalDate.parse(completedOn).plusDays(frequency.getNumberOfDays()).toString());
+        }
+        assetInspectionFrequencyRepository.save(frequency);
+      }
+    }
+  }
+
+  private ZoneId companyZone(Long companyId) {
+    if (companyId == null) {
+      return CompanyTimeZoneUtils.UTC;
+    }
+    return companyInformationRepository
+        .findById(companyId)
+        .map(info -> CompanyTimeZoneUtils.zoneOrUtc(info.getTimeZone()))
+        .orElse(CompanyTimeZoneUtils.UTC);
   }
 
   @Override
@@ -2016,6 +2088,7 @@ public class AssetsServiceImpl implements AssetsService {
    * Build check-in/out history rows from assets + details, with batch customer lookup.
    */
   private List<AssetCheckInOutData> buildAssetCheckInOutDataList(Long companyId) {
+    String timeZone = resolveCompanyTimeZone(companyId);
     List<Assets> assetsList = assetsRepository.findByCompanyId(companyId);
     List<AssetCheckInOutData> assetCheckInOutDataList = new ArrayList<>();
 
@@ -2042,7 +2115,7 @@ public class AssetsServiceImpl implements AssetsService {
         assetCheckInOut.getDetailsList().stream()
                 .sorted(Comparator.comparing(AssetCheckInOutDetails::getDate, Comparator.nullsLast(Comparator.reverseOrder())))
                 .forEach(detail -> assetCheckInOutDataList.add(
-                        toAssetCheckInOutData(asset, detail, customerMap)));
+                        toAssetCheckInOutData(asset, detail, customerMap, timeZone)));
       } else {
         AssetCheckInOutData assetCheckInOutData = new AssetCheckInOutData();
         assetCheckInOutData.setAssetId(asset.getAssetId());
@@ -2072,23 +2145,70 @@ public class AssetsServiceImpl implements AssetsService {
   }
 
   private AssetCheckInOutData toAssetCheckInOutData(
-          Assets asset, AssetCheckInOutDetails detail, Map<String, CompanyCustomer> customerMap) {
+          Assets asset,
+          AssetCheckInOutDetails detail,
+          Map<String, CompanyCustomer> customerMap,
+          String timeZone) {
     AssetCheckInOutData data = new AssetCheckInOutData();
     data.setAssetId(asset.getAssetId());
     data.setAssetName(asset.getName());
     data.setAssetStatus(asset.getStatus());
     data.setAction(detail.getStatus());
     data.setDate(detail.getDate());
-    if (detail.getUpdateTime() != null) {
-      data.setTime(detail.getUpdateTime().toLocalTime().withNano(0));
-    } else if (detail.getDate() != null) {
-      data.setTime(detail.getDate().toLocalTime().withNano(0));
+    if (detail.getDate() != null) {
+      LocalDateTime companyLocal =
+          CompanyTimeZoneUtils.toCompanyLocal(detail.getDate(), timeZone);
+      data.setTime(companyLocal.toLocalTime().withNano(0));
     }
     data.setLocation(detail.getLocation());
     data.setUsername(detail.getEmployee());
     data.setCustomerName(asset.getCustomer());
     populateCustomerId(asset, data, customerMap);
     return data;
+  }
+
+  private String resolveCompanyTimeZone(Long companyId) {
+    if (companyId == null) {
+      return CompanyTimeZoneUtils.UTC.getId();
+    }
+    return companyInformationRepository.findById(companyId)
+        .map(CompanyInformation::getTimeZone)
+        .filter(tz -> tz != null && !tz.isBlank())
+        .orElse(CompanyTimeZoneUtils.UTC.getId());
+  }
+
+  /**
+   * Persist the real action instant as UTC. The UI may send browser-local clock values; those must
+   * not be stored as company-local. Export and JSON responses convert UTC to the company timezone.
+   */
+  private LocalDateTime resolveCheckInActionDate(AssetCheckInDTO checkInDTO) {
+    LocalDateTime serverUtc = CompanyTimeZoneUtils.nowUtc();
+    LocalDateTime client = checkInDTO.getDate();
+    if (client == null) {
+      return serverUtc;
+    }
+    Long companyId = checkInDTO.getCompanyId();
+    if (companyId == null) {
+      companyId = assetsRepository.findById(checkInDTO.getAssetId())
+          .map(Assets::getCompanyId)
+          .orElse(null);
+    }
+    String timeZone = resolveCompanyTimeZone(companyId);
+    LocalDateTime clientAsCompanyUtc = CompanyTimeZoneUtils.toUtc(client, timeZone);
+    long skewRawSeconds =
+        Math.abs(java.time.Duration.between(client, serverUtc).getSeconds());
+    long skewCompanyUtcSeconds =
+        Math.abs(java.time.Duration.between(clientAsCompanyUtc, serverUtc).getSeconds());
+    if (skewRawSeconds <= 300 || skewCompanyUtcSeconds <= 300) {
+      return serverUtc;
+    }
+    if (clientAsCompanyUtc.isAfter(serverUtc.plusHours(1))) {
+      return serverUtc;
+    }
+    if (clientAsCompanyUtc.isBefore(serverUtc)) {
+      return clientAsCompanyUtc;
+    }
+    return serverUtc;
   }
 
   private void populateCustomerId(

@@ -48,6 +48,9 @@ import org.springframework.web.client.RestTemplate;
 @Slf4j
 @Tag(name = "Users", description = "Users Management API")
 public class UsersAPI {
+  private static final String INVITATION_BASE_URL =
+      "http://assetyuggg.com.s3-website.us-east-2.amazonaws.com/invitation/";
+
   private RestTemplate restTemplate = new RestTemplate();
 
   //	String customerApi="http://localhost:8080/customer/get/";
@@ -108,7 +111,7 @@ public class UsersAPI {
   @Operation(summary = "Register", description = "Endpoint to register")
   @PostMapping("/registerUser")
   public Users register(@RequestBody Users users, @RequestHeader String Authorization)
-          throws UserException, NoSubscriptionError, UserAccessException {
+          throws UserException, NoSubscriptionError, UserAccessException, TheMailException {
     //      users.setStatus(StatusEnum.active);
     String jwt = Authorization.substring(7);
     String userEmail = jwtService.extractUserEmail(jwt);
@@ -118,11 +121,19 @@ public class UsersAPI {
 
       Optional<Subscription> subscriptionOptional =
           subscriptionRepository.findByCompanyIdAndStatus(customer.get().getCompanyId(), SubscriptionEnum.ACTIVE);
+      Long userCount=usersRepository.countByCompanyIdAndStatus(customer.get().getCompanyId(),
+              StatusEnum.active);
+      if(userCount>=subscriptionOptional.get().getPerson()){
+        throw new NoSubscriptionError("User Limit Exceeded");
+      }
       if (subscriptionOptional.isEmpty()) {
         throw new NoSubscriptionError("No Active Subscription");
       }
+
     }
     Users registered = userService.registerUser(users);
+    Mail invitationMail = buildInvitationMail(registered, userEmail);
+    sendInvitationEmailForCompany(registered.getCompanyId(), invitationMail);
     auditService.logCreate(AuditModule.USER,
             String.valueOf(registered.getUserId()),
             registered.getFirstName() + " " + registered.getLastName(),
@@ -136,7 +147,7 @@ public class UsersAPI {
   @Operation(summary = "Send Email", description = "Endpoint to send email")
   @PostMapping("/send/{companyId}")
   public void sendEmail(@PathVariable Long companyId, @RequestBody Mail mail)
-          throws NoSubscriptionError, UserAccessException {
+          throws NoSubscriptionError, UserAccessException, TheMailException {
     log.info("Mail Details: {}", mail.toString());
     checkUserDetailsPermissionFromSpringContext(CustomRoleType.create);
     Optional<Subscription> subscriptionOptional =
@@ -145,16 +156,47 @@ public class UsersAPI {
       throw new NoSubscriptionError("No Active Subscription");
     }
 
+    sendInvitationEmailForCompany(companyId, mail);
+  }
+
+  private void sendInvitationEmailForCompany(Long companyId, Mail mail) throws TheMailException {
     AuthenticationResponseDTO response = userService.generateToken(mail);
-    System.out.print(
-        "---------------------///////--------------------////-----------------"
-            + response.getToken());
-    String emailId = "http://assetyuggg.com.s3-website.us-east-2.amazonaws.com/invitation/";
-    String invitationLink = emailId + companyId + "/" + response.getToken();
-    String organizationName = companyInformationRepository.findById(companyId)
-        .map(CompanyInformation::getCompanyName)
-        .orElse("your organization");
+    String invitationLink = INVITATION_BASE_URL + companyId + "/" + response.getToken();
+    String organizationName =
+        companyInformationRepository
+            .findById(companyId)
+            .map(CompanyInformation::getCompanyName)
+            .orElse("your organization");
     userService.sendInvitationEmail(mail, invitationLink, organizationName);
+  }
+
+  private Mail buildInvitationMail(Users user, String inviterEmail) {
+    Mail mail = new Mail();
+    mail.setEmail(user.getEmail());
+    mail.setFirstName(user.getFirstName());
+    mail.setLastName(user.getLastName());
+    mail.setFrom(resolveInviterDisplayName(inviterEmail));
+    if (user.getRole() != null) {
+      mail.setRole(modelMapper.map(user.getRole(), CustomRoleDTO.class));
+    }
+    return mail;
+  }
+
+  private String resolveInviterDisplayName(String inviterEmail) {
+    Optional<Users> inviter = usersRepository.findByEmail(inviterEmail);
+    if (inviter.isPresent()) {
+      return formatPersonName(inviter.get().getFirstName(), inviter.get().getLastName(), inviterEmail);
+    }
+    return customerRepository
+        .findByEmail(inviterEmail)
+        .map(c -> formatPersonName(c.getFirstName(), c.getLastName(), inviterEmail))
+        .orElse(inviterEmail);
+  }
+
+  private static String formatPersonName(String firstName, String lastName, String fallbackEmail) {
+    String name =
+        ((firstName != null ? firstName : "") + " " + (lastName != null ? lastName : "")).trim();
+    return name.isEmpty() ? fallbackEmail : name;
   }
 
   //	@GetMapping(value="/getCustomer/{companyId}")

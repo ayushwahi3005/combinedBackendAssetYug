@@ -3,10 +3,13 @@ package com.quantumai.customer.service;
 import com.quantumai.customer.dto.AuditLogFilterDTO;
 import com.quantumai.customer.dto.PaginatedResultDTO;
 import com.quantumai.customer.entity.AuditLog;
+import com.quantumai.customer.entity.Subscription;
+import com.quantumai.customer.entity.SubscriptionEnum;
 import com.quantumai.customer.entity.Users;
 import com.quantumai.customer.entity.enums.AuditAction;
 import com.quantumai.customer.entity.enums.AuditModule;
 import com.quantumai.customer.repository.AuditLogRepository;
+import com.quantumai.customer.repository.SubscriptionRepository;
 import com.quantumai.customer.repository.UsersRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -34,9 +37,15 @@ public class AuditServiceImpl implements AuditService {
 
     private final AuditLogRepository auditLogRepository;
     private final UsersRepository usersRepository;
+    private final SubscriptionRepository subscriptionRepository;
     private final MongoTemplate mongoTemplate;
 
     // ─── Public API ───────────────────────────────────────────────────────────
+
+    @Override
+    public boolean isAuditEnabled(Long companyId) {
+        return hasScaleSubscription(companyId);
+    }
 
     @Override
     public void logCreate(AuditModule module, String entityId, String entityName,
@@ -164,6 +173,9 @@ public class AuditServiceImpl implements AuditService {
                          Long companyId, String description,
                          Map<String, Object> changes,
                          String performedByEmail, String ipAddress) {
+        if (!hasScaleSubscription(companyId)) {
+            return;
+        }
         try {
             String performedByName   = null;
             String performedByUserId = null;
@@ -249,5 +261,19 @@ public class AuditServiceImpl implements AuditService {
 
     private String friendlyName(AuditModule module) {
         return module.name().toLowerCase().replace("_", " ");
+    }
+
+    /** Audit logging is available only on an active Scale subscription. */
+    private boolean hasScaleSubscription(Long companyId) {
+        if (companyId == null) {
+            return false;
+        }
+        Optional<Subscription> active =
+            subscriptionRepository.findByCompanyIdAndStatus(companyId, SubscriptionEnum.ACTIVE);
+        return active
+            .map(Subscription::getSubscriptionName)
+            .filter(name -> name != null && !name.isBlank())
+            .map(name -> "Scale".equalsIgnoreCase(name.trim()))
+            .orElse(false);
     }
 }

@@ -29,6 +29,9 @@ public interface AssetCategoryInspectionInstanceRepository
   public Page<AssetCategoryInspectionInstance> findByCompanyId(Long companyId, Pageable pageable);
 
   public long countByCompanyId(Long companyId);
+
+  long countByCompanyIdAndStatus(
+      Long companyId, com.quantumai.customer.entity.enums.InspectionInstanceStatus status);
   List<AssetCategoryInspectionInstance> findByCompanyIdAndUpdatedAtBetween(
           Long companyId,
           LocalDateTime startDate,

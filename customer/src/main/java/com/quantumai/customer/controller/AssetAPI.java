@@ -18,7 +18,9 @@ import com.quantumai.customer.entity.enums.ImportHistoryRecordType;
 import com.quantumai.customer.exception.*;
 import com.quantumai.customer.repository.*;
 import com.quantumai.customer.service.*;
+import com.quantumai.customer.context.CompanyTimeZoneContext;
 import com.quantumai.customer.util.AdvanceFilterUtils;
+import com.quantumai.customer.util.CompanyTimeZoneUtils;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
 import java.io.*;
@@ -43,6 +45,7 @@ import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 @CrossOrigin(
         origins = {
@@ -83,8 +86,10 @@ public class AssetAPI {
   @Autowired private AssetQRRepository qrRepository;
   @Autowired private AuditService auditService;
   @Autowired private AssetCategoryInspectionInstanceRepository assetCategoryInspectionInstanceRepository;;
+  @Autowired private AssetInspectionFrequencyRepository assetInspectionFrequencyRepository;
   @Autowired private AssetFileRepository assetFileRepository;
   @Autowired private TrialService trialService;
+  @Autowired private CompanyInformationRepository companyInformationRepository;
 
   private final ModelMapper modelMapper = new ModelMapper();
 
@@ -153,6 +158,7 @@ public class AssetAPI {
   @GetMapping("/getCheckInOutList/{assetId}")
   @PreAuthorize("@appSecurity.canViewAny(authentication, 'assets')")
   public ResponseEntity<List<AssetCheckInOutDTO>> getCheckInOutList(@PathVariable String assetId) {
+    applyAssetCompanyTimeZone(assetId);
     return new ResponseEntity<>(assetsService.getCheckOutInList(assetId), HttpStatus.ACCEPTED);
   }
 
@@ -165,6 +171,7 @@ public class AssetAPI {
           @PathVariable Integer pageSize) {
     if (pageNumber == null) pageNumber = 0;
     if (pageSize == null) pageSize = 10;
+    applyAssetCompanyTimeZone(assetId);
     return assetsService.getCheckOutInListPaginated(assetId, pageNumber, pageSize);
   }
 
@@ -379,6 +386,7 @@ public class AssetAPI {
   @GetMapping(value = "/getAllAssetInspectionInstanceByAssetId/{assetId}")
   @PreAuthorize("@appSecurity.canViewAny(authentication, 'inspections')")
   public List<AssetCategoryInspectionInstance> getAllAssetInspectionInstanceByAssetId(@PathVariable String assetId) {
+    applyAssetCompanyTimeZone(assetId);
     return assetsService.getAllAssetCategoryInspectionInstanceByAsset(assetId);
   }
 
@@ -391,6 +399,7 @@ public class AssetAPI {
           @PathVariable Integer pageSize) {
     if (pageNumber == null) pageNumber = 0;
     if (pageSize == null) pageSize = 10;
+    applyAssetCompanyTimeZone(assetId);
     log.info("Fetching paginated inspection instances for assetId: {}, pageNumber: {}, pageSize: {}", assetId, pageNumber, pageSize);
     return assetsService.getAllAssetCategoryInspectionInstanceByAssetPaginated(assetId, pageNumber, pageSize);
   }
@@ -485,19 +494,28 @@ public class AssetAPI {
 
     AssetsDTO saved = assetsService.addAssets(assestsDTO);
 
-    if (beforeState != null) {
-      Assets afterState = assetsRepository.findById(assestsDTO.getId()).orElse(null);
-      if (afterState != null) {
-        Map<String, Object> changes = AuditChangeCalculator.computeChanges(beforeState, afterState);
-        Map<String, String> afterExtras = toAssetExtraFieldsMap(afterState.getId());
-        changes.putAll(AuditChangeCalculator.computeExtraFieldValueChanges(beforeExtras, afterExtras));
-        resolveLocationInChanges(changes);
-        if (!changes.isEmpty()) {
-          auditService.logUpdate(AuditModule.ASSET,
-                  String.valueOf(saved.getAssetId()), saved.getName(),
-                  saved.getCompanyId(), changes);
-        }
+    String resolvedMongoId = saved.getId() != null ? saved.getId() : assestsDTO.getId();
+    Assets afterState = resolvedMongoId != null
+            ? assetsRepository.findById(resolvedMongoId).orElse(null)
+            : null;
+
+    if (beforeState != null && afterState != null) {
+      Map<String, Object> changes = AuditChangeCalculator.computeChanges(beforeState, afterState);
+      Map<String, String> afterExtras = toAssetExtraFieldsMap(afterState.getId());
+      changes.putAll(AuditChangeCalculator.computeExtraFieldValueChanges(beforeExtras, afterExtras));
+      resolveLocationInChanges(changes);
+      if (!changes.isEmpty()) {
+        auditService.logUpdate(AuditModule.ASSET,
+                String.valueOf(saved.getAssetId()), saved.getName(),
+                saved.getCompanyId(), changes);
       }
+    } else if (beforeState == null && afterState != null) {
+      Map<String, Object> snapshot = new LinkedHashMap<>();
+      snapshot.put("name", String.valueOf(afterState.getName()));
+      snapshot.put("companyId", String.valueOf(afterState.getCompanyId()));
+      toAssetExtraFieldsMap(afterState.getId()).forEach(snapshot::put);
+      auditService.logCreate(AuditModule.ASSET, String.valueOf(saved.getAssetId()), saved.getName(),
+              saved.getCompanyId(), snapshot);
     }
   }
 
@@ -565,7 +583,7 @@ public class AssetAPI {
     // ✅ STEP 1: Check if an import is already running for this company
     boolean isInProgress = importHistoryRepository
             .findTopByCompanyIdAndStatusAndRecordTypeOrderByDateDesc(companyId, "In-Progress", ImportHistoryRecordType.ADDASSET)
-            .map(h -> h.getDate().isAfter(LocalDateTime.now().minusMinutes(30))) // stale-lock guard
+            .map(h -> h.getDate().isAfter(CompanyTimeZoneUtils.nowUtc().minusMinutes(30))) // stale-lock guard
             .orElse(false);
 
     if (isInProgress) {
@@ -590,10 +608,10 @@ public class AssetAPI {
     importHistoryDTO.setFileName(file.getOriginalFilename());
     importHistoryDTO.setRecordType(ImportHistoryRecordType.ADDASSET);
     importHistoryDTO.setExecutedBy(email);
-    importHistoryDTO.setDate(LocalDateTime.now());
+    importHistoryDTO.setDate(CompanyTimeZoneUtils.nowUtc());
     importHistoryDTO.setStatus("In-Progress");
     importHistoryDTO.setCompanyId(companyId);
-    importHistoryDTO.setDate(LocalDateTime.now());
+    importHistoryDTO.setDate(CompanyTimeZoneUtils.nowUtc());
     importHistoryDTO.setComplete(0L);
     importHistoryDTO = customerService.addImportHistory(importHistoryDTO);
 
@@ -865,7 +883,7 @@ public class AssetAPI {
         }
 
         currCount++;
-        importHistoryDTO.setDate(LocalDateTime.now());
+        importHistoryDTO.setDate(CompanyTimeZoneUtils.nowUtc());
         importHistoryDTO.setComplete((currCount * 100L) / (totalCount - 1));
         importHistoryDTO = customerService.addImportHistory(importHistoryDTO);
       }
@@ -912,7 +930,7 @@ public class AssetAPI {
 
     boolean isInProgress = importHistoryRepository
             .findTopByCompanyIdAndStatusAndRecordTypeOrderByDateDesc(companyId, "In-Progress", ImportHistoryRecordType.UPDATEASSET)
-            .map(h -> h.getDate().isAfter(LocalDateTime.now().minusMinutes(30)))
+            .map(h -> h.getDate().isAfter(CompanyTimeZoneUtils.nowUtc().minusMinutes(30)))
             .orElse(false);
 
     if (isInProgress) {
@@ -937,10 +955,10 @@ public class AssetAPI {
     importHistoryDTO.setFileName(file.getOriginalFilename());
     importHistoryDTO.setRecordType(ImportHistoryRecordType.UPDATEASSET);
     importHistoryDTO.setExecutedBy(email);
-    importHistoryDTO.setDate(LocalDateTime.now());
+    importHistoryDTO.setDate(CompanyTimeZoneUtils.nowUtc());
     importHistoryDTO.setStatus("In-Progress");
     importHistoryDTO.setCompanyId(companyId);
-    importHistoryDTO.setDate(LocalDateTime.now());
+    importHistoryDTO.setDate(CompanyTimeZoneUtils.nowUtc());
     importHistoryDTO.setComplete(0L);
     importHistoryDTO = customerService.addImportHistory(importHistoryDTO);
 
@@ -1253,7 +1271,7 @@ public class AssetAPI {
         }
 
         currCount++;
-        importHistoryDTO.setDate(LocalDateTime.now());
+        importHistoryDTO.setDate(CompanyTimeZoneUtils.nowUtc());
         importHistoryDTO.setComplete((currCount * 100L) / (totalCount - 1));
         importHistoryDTO = customerService.addImportHistory(importHistoryDTO);
       }
@@ -1820,13 +1838,17 @@ public class AssetAPI {
 
     Optional<AssetCheckInOut> opt = assetCheckInOutRepository.findByCompanyIdAndAssetId(companyId, assetId);
     Optional<Assets> assetDetails = assetsRepository.findById(assetId);
-    Optional<CompanyCustomer> companyCustomer = companyCustomerRepository.findById(assetDetails.get().getCustomerId());
-
+    Optional<CompanyCustomer> companyCustomer = Optional.empty();
+    if(assetDetails.get().getCustomerId()!=null) {
+     companyCustomer = companyCustomerRepository.findById(assetDetails.get().getCustomerId());
+    }else{
+        companyCustomer = Optional.empty();
+    }
     if (opt.isEmpty()) return ResponseEntity.status(HttpStatus.NO_CONTENT).body(null);
 
     Workbook workbook = new XSSFWorkbook();
     Sheet sheet = workbook.createSheet("Check In-Out Report");
-    String[] headers = {"Asset ID","Asset Name","Customer ID","Customer Name","Action","Action Date","Action Time","Location","Username","Notes","IP Address","GeoLocation"};
+    String[] headers = {"Asset ID","Asset Name","Customer ID","Customer Name","Action","Action Date","Action Time","Timezone","Location","Username","Notes","IP Address","GeoLocation"};
     Row headerRow = sheet.createRow(0);
     for (int i = 0; i < headers.length; i++) {
       Cell cell = headerRow.createCell(i);
@@ -1834,10 +1856,27 @@ public class AssetAPI {
       cell.setCellStyle(getHeaderCellStyle(workbook));
     }
 
-    DateTimeFormatter dateFmt = DateTimeFormatter.ofPattern("dd-MM-yyyy");
+    String timeZone = companyInformationRepository.findById(companyId)
+            .map(CompanyInformation::getTimeZone)
+            .filter(tz -> tz != null && !tz.isBlank())
+            .orElse(CompanyTimeZoneUtils.UTC.getId());
+    DateTimeFormatter dateFmt = DateTimeFormatter.ofPattern("MM/dd/yyyy");
     DateTimeFormatter timeFmt = DateTimeFormatter.ofPattern("HH:mm:ss");
+    List<AssetCheckInOutDetails> details = new ArrayList<>(opt.get().getDetailsList());
+    details.sort((d1, d2) -> {
+      if (d1.getDate() == null && d2.getDate() == null) {
+        return 0;
+      }
+      if (d1.getDate() == null) {
+        return 1;
+      }
+      if (d2.getDate() == null) {
+        return -1;
+      }
+      return d2.getDate().compareTo(d1.getDate());
+    });
     int rowIdx = 1;
-    for (AssetCheckInOutDetails d : opt.get().getDetailsList()) {
+    for (AssetCheckInOutDetails d : details) {
       Row row = sheet.createRow(rowIdx++);
       row.createCell(0).setCellValue(assetDetails.get().getAssetId());
       row.createCell(1).setCellValue(assetDetails.get().getName());
@@ -1849,13 +1888,16 @@ public class AssetAPI {
       );
       row.createCell(3).setCellValue(assetDetails.get().getCustomer());
       row.createCell(4).setCellValue(d.getStatus() != null ? d.getStatus() : "");
-      row.createCell(5).setCellValue(d.getDate() != null ? d.getDate().format(dateFmt) : "");
-      row.createCell(6).setCellValue(d.getDate() != null ? d.getDate().format(timeFmt) : "");
-      row.createCell(7).setCellValue(d.getLocation() != null ? d.getLocation() : "");
-      row.createCell(8).setCellValue(d.getEmployee() != null ? d.getEmployee() : "");
-      row.createCell(9).setCellValue(d.getNotes() != null ? d.getNotes() : "");
-      row.createCell(10).setCellValue(d.getIpAddress());
-      row.createCell(11).setCellValue(d.getUserLocation());
+      row.createCell(5).setCellValue(
+              CompanyTimeZoneUtils.formatDateForExport(d.getDate(), timeZone, dateFmt));
+      row.createCell(6).setCellValue(
+              CompanyTimeZoneUtils.formatTimeForExport(d.getDate(), timeZone, timeFmt));
+      row.createCell(7).setCellValue(CompanyTimeZoneUtils.timeZoneLabel(timeZone, d.getDate()));
+      row.createCell(8).setCellValue(d.getLocation() != null ? d.getLocation() : "");
+      row.createCell(9).setCellValue(d.getEmployee() != null ? d.getEmployee() : "");
+      row.createCell(10).setCellValue(d.getNotes() != null ? d.getNotes() : "");
+      row.createCell(11).setCellValue(d.getIpAddress());
+      row.createCell(12).setCellValue(d.getUserLocation());
     }
     for (int i = 0; i < headers.length; i++) sheet.autoSizeColumn(i);
 
@@ -2211,6 +2253,10 @@ public class AssetAPI {
     if (Objects.equals(oldValue, extraFieldsDTO.getValue())) {
       return;
     }
+    // First-time field value is included on CREATE audit when saving via PUT /addassets
+    if (oldValue == null || oldValue.isBlank()) {
+      return;
+    }
     assetsRepository.findById(extraFieldsDTO.getAssetId()).ifPresent(asset -> {
       Map<String, Object> fieldChange = Map.of(
               extraFieldsDTO.getName(),
@@ -2368,6 +2414,66 @@ public class AssetAPI {
             String.valueOf(afterState.getAssetCategoryInspectionInstanceId()),
             afterState.getAssetCategoryInspectionName(),
             afterState.getCompanyId(), changes);
+  }
+
+  @Operation(summary = "Get Inspection Frequency", description = "Inspection setup frequencies for an asset")
+  @GetMapping("/getInspectionFrequency/{assetId}")
+  @PreAuthorize("@appSecurity.canViewAny(authentication, 'inspections')")
+  public List<AssetInspectionFrequency> getInspectionFrequency(@PathVariable String assetId) {
+    return assetInspectionFrequencyRepository.findByAssetId(assetId);
+  }
+
+  @Operation(summary = "Add Inspection Frequency", description = "Save inspection template frequency for an asset")
+  @PostMapping("/addInspectionFrequency")
+  @PreAuthorize("@appSecurity.canCreateAny(authentication, 'inspections') or @appSecurity.canEditAny(authentication, 'inspections')")
+  public AssetInspectionFrequency addInspectionFrequency(@RequestBody AssetInspectionFrequency frequency) {
+    if (frequency.getAssetId() == null
+        || frequency.getAssetId().isBlank()
+        || frequency.getInspectionTemplateId() == null
+        || frequency.getInspectionTemplateId().isBlank()
+        || frequency.getNumberOfDays() == null
+        || frequency.getNumberOfDays() <= 0) {
+      throw new ResponseStatusException(
+          HttpStatus.BAD_REQUEST, "Inspection template and number of days are required");
+    }
+
+    if (frequency.getLastInspectionDate() != null && !frequency.getLastInspectionDate().isBlank()) {
+      LocalDate lastInspectionDate = LocalDate.parse(frequency.getLastInspectionDate());
+      frequency.setNextInspectionDate(
+          lastInspectionDate.plusDays(frequency.getNumberOfDays()).toString());
+    } else {
+      frequency.setLastInspectionDate(null);
+      frequency.setNextInspectionDate(null);
+    }
+
+    if (frequency.getId() != null && frequency.getId().isBlank()) {
+      frequency.setId(null);
+    }
+
+    List<AssetInspectionFrequency> sameTemplate =
+        assetInspectionFrequencyRepository.findByAssetIdAndInspectionTemplateId(
+            frequency.getAssetId(), frequency.getInspectionTemplateId());
+    String incomingId = frequency.getId();
+    if (!sameTemplate.isEmpty()) {
+      AssetInspectionFrequency kept = sameTemplate.get(0);
+      frequency.setId(kept.getId());
+      for (int i = 1; i < sameTemplate.size(); i++) {
+        assetInspectionFrequencyRepository.deleteById(sameTemplate.get(i).getId());
+      }
+      if (incomingId != null && !incomingId.isBlank() && !incomingId.equals(kept.getId())) {
+        assetInspectionFrequencyRepository.deleteById(incomingId);
+      }
+    }
+
+    return assetInspectionFrequencyRepository.save(frequency);
+  }
+
+  /** Asset check-in/out routes have no companyId in the path; use the asset owner's timezone for JSON dates. */
+  private void applyAssetCompanyTimeZone(String assetId) {
+    assetsRepository.findById(assetId).map(Assets::getCompanyId).ifPresent(companyId ->
+        companyInformationRepository.findById(companyId).ifPresent(info ->
+            CompanyTimeZoneContext.set(
+                CompanyTimeZoneUtils.zoneOrUtc(info.getTimeZone()))));
   }
 }
 

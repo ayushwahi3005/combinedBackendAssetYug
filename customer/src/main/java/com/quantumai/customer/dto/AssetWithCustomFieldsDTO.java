@@ -26,6 +26,8 @@ public class AssetWithCustomFieldsDTO {
     private String updatedAt;
     private String checkedInOutStatus;
     private AssetCheckInOut assetCheckInOut;
+    private Integer dueInspectionFrequencyCount;
+    private String inspectionStatus;
     private Map<String, String> customFields;
 }
 

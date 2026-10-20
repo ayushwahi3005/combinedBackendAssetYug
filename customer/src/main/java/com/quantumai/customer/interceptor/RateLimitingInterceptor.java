@@ -47,10 +47,11 @@ public class RateLimitingInterceptor implements HandlerInterceptor {
                 return true;
             } else {
                 long waitForRefill = probe.getNanosToWaitForRefill() / 1_000_000_000;
+                log.info("");
                 response.addHeader("X-Rate-Limit-Retry-After-Seconds", String.valueOf(waitForRefill));
                 String message = String.format("Rate limit exceeded for IP: %s. Please try again in %d seconds.", 
                     ipAddress, waitForRefill);
-                log.warn("Rate limit exceeded - IP: {}, URI: {}", ipAddress, requestURI);
+                log.warn("Rate limit exceeded - IP: {}, URI: {}, RateLimit: {}", ipAddress, requestURI, waitForRefill);
                 response.sendError(HttpStatus.TOO_MANY_REQUESTS.value(), message);
                 return false;
             }

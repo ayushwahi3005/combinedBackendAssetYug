@@ -13,20 +13,21 @@ import com.quantumai.customer.repository.CustomerStripeDetailsRepository;
 import com.quantumai.customer.repository.PaymentRepository;
 import com.quantumai.customer.repository.SubscriptionRepository;
 import com.quantumai.customer.service.UserActivationService;
-import com.stripe.exception.StripeException;
+import com.stripe.exception.SignatureVerificationException;
 import com.stripe.model.Event;
 import com.stripe.model.Invoice;
-import com.stripe.model.PaymentIntent;
 import com.stripe.net.Webhook;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
@@ -54,20 +55,25 @@ public class StripeWebhookController {
     @Transactional
     @Operation(summary = "Handle Stripe Webhook", description = "Endpoint to handle stripe webhook")
     @PostMapping("/webhook")
-    @PreAuthorize("@appSecurity.isAuthenticated(authentication)")
     public ResponseEntity<String> handleStripeWebhook(
-            @RequestBody String payload,
-            @RequestHeader("Stripe-Signature") String sigHeader) {
+            HttpServletRequest request,
+            @RequestHeader("Stripe-Signature") String sigHeader) throws IOException {
+
+        byte[] payloadBytes = request.getInputStream().readAllBytes();
+        String payload = new String(payloadBytes, StandardCharsets.UTF_8);
 
         Event event;
-        log.info("Webhook Working....................."+sigHeader);
+        log.info("Stripe webhook received");
         try {
-            event = Webhook.constructEvent(payload, sigHeader, endpointSecret);
-        } catch (Exception e) {
-            log.error("Webhook Exception {}",e.getMessage());
+            event = constructVerifiedEvent(payload, sigHeader);
+        } catch (SignatureVerificationException e) {
+            log.error(
+                    "Webhook signature failed. Set stripe.webhook.endpoint (or STRIPE_WEBHOOK_SECRET) to the "
+                            + "whsec_... printed by the active `stripe listen` command, then restart the app. {}",
+                    e.getMessage());
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Invalid signature");
         }
-        log.info("EVENT------->"+event.getType());
+        log.info("EVENT------->{}", event.getType());
 
         // Handle invoice.payment_succeeded (used for both subscription creation and renewal)
         if ("invoice.payment_succeeded".equals(event.getType())) {
@@ -222,17 +228,23 @@ public class StripeWebhookController {
                     data.setPaymentStatus(PaymentStatus.PAID);
                     paymentRepository.save(data);
 
-                    Optional<Subscription> currSubscription=subscriptionRepository.findByCompanyIdAndStatus(data.getCompanyId(),SubscriptionEnum.ACTIVE);
-                    currSubscription.ifPresent((currSubs)->{
-                        subscriptionRepository.delete(currSubs);
-                    });
-
-                    Optional<Subscription> upcomingSubscription=subscriptionRepository.findByCompanyIdAndStatus(data.getCompanyId(),SubscriptionEnum.PENDING);
-                    upcomingSubscription.ifPresent(subsc->{
-                        subsc.setStatus(SubscriptionEnum.ACTIVE);
-//                        int affectedUser=userActivationService.updateActiveUsersBySubscription(subsc.getCompanyId(),subsc.getPerson());
-//                        log.info("{} Users Status activated",affectedUser);
-                        subscriptionRepository.save(subsc);
+                    Optional<Subscription> currSubscription =
+                        subscriptionRepository.findByCompanyIdAndStatus(
+                            data.getCompanyId(), SubscriptionEnum.ACTIVE);
+                    Optional<Subscription> pendingSubscription =
+                        subscriptionRepository.findByCompanyIdAndStatus(
+                            data.getCompanyId(), SubscriptionEnum.PENDING);
+                    pendingSubscription.ifPresent(subsc -> {
+                      currSubscription.ifPresent(curr -> {
+                        subsc.setSubscriptionDate(curr.getSubscriptionDate());
+                        subsc.setExpiryDate(curr.getExpiryDate());
+                        if (curr.getStripeSubscriptionId() != null) {
+                          subsc.setStripeSubscriptionId(curr.getStripeSubscriptionId());
+                        }
+                        subscriptionRepository.delete(curr);
+                      });
+                      subsc.setStatus(SubscriptionEnum.ACTIVE);
+                      subscriptionRepository.save(subsc);
                     });
                 });
 
@@ -268,5 +280,28 @@ public class StripeWebhookController {
         }
 
         return ResponseEntity.ok("Received");
+    }
+
+    /**
+     * Supports one secret or comma-separated secrets (e.g. CLI + Dashboard). Payload must be raw bytes from Stripe.
+     */
+    private Event constructVerifiedEvent(String payload, String sigHeader)
+            throws SignatureVerificationException {
+        SignatureVerificationException lastFailure = null;
+        for (String secret : endpointSecret.split(",")) {
+            String trimmed = secret.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            try {
+                return Webhook.constructEvent(payload, sigHeader, trimmed);
+            } catch (SignatureVerificationException e) {
+                lastFailure = e;
+            }
+        }
+        if (lastFailure != null) {
+            throw lastFailure;
+        }
+        throw new SignatureVerificationException("No webhook signing secret configured", sigHeader);
     }
 }

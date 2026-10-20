@@ -40,6 +40,12 @@ public class PaymentService {
 
   @Autowired private InvoiceService invoiceService;
 
+  private final String  growthMonthlyPriceId = "price_1UJwA1DbrtjFAyfvqM29jV3C"; // Replace with your actual price ID for growth monthly
+  private final String growthYearlyPriceId = "price_1UJwAYDbrtjFAyfvmw16s1M8"; // Replace with your actual price ID for growth yearly
+  private final String scaleMonthlyPriceId = "price_1UJveLDbrtjFAyfvoDifD1JJ"; // Replace with your actual price ID for scale monthly
+  private final String scaleYearlyPriceId = "price_1UJveuDbrtjFAyfvEOWIVwyx"; // Replace with your actual price ID for scale yearly
+
+
   public PaymentService(StripeService stripeService) {
     this.stripeService = stripeService;
   }
@@ -81,12 +87,20 @@ public class PaymentService {
     if (pendingSubscriptionOptional.isPresent()) {
       throw new Exception("❌ Cannot create new subscription while a PENDING subscription exists. Please wait for the current subscription to be processed.");
     }
-
-    if (planSelected == SubscriptionPlan.MONTHLY) {
-      priceAmountTag = "price_1Qs970DbrtjFAyfvny0ecIQz"; // Monthly plan price ID
-    } else {
-      priceAmountTag = "price_1Qs9QyDbrtjFAyfvQpwzPUAI"; // Annual plan price ID
-    }
+   if(currentPlanName.equals("Scale")){
+     if (planSelected == SubscriptionPlan.MONTHLY) {
+       priceAmountTag =scaleMonthlyPriceId; // Monthly plan price ID
+     } else {
+       priceAmountTag = scaleYearlyPriceId; // Annual plan price ID
+     }
+   }
+   else {
+     if (planSelected == SubscriptionPlan.MONTHLY) {
+       priceAmountTag = growthMonthlyPriceId; // Monthly plan price ID
+     } else {
+       priceAmountTag = growthMonthlyPriceId; // Annual plan price ID
+     }
+   }
 
     if (!subscriptionList.isEmpty()) {
       Optional<com.quantumai.customer.entity.Subscription> existingSubscriptionOptional =
@@ -97,9 +111,11 @@ public class PaymentService {
       LocalDate expiryDate = existingSubscriptionOptional.get().getExpiryDate();
 
       SubscriptionPlan existingPlan = existingSubscriptionOptional.get().getSubscriptionPlan();
+      String existingPlanName = existingSubscriptionOptional.get().getSubscriptionName();
+
       Optional<CustomerStripeDetails> optionalCustomerStripeDetails =
           customerStripeDetailsRepository.findByCompanyId(companyId);
-      if (existingPlan == planSelected
+      if (currentPlanName==existingPlanName&&existingPlan == planSelected
           && existingSubscriptionOptional.get().getPerson() == quantity.intValue()) {
         throw new PlanPersonException("Same Plan Cannot be Selected");
       }
@@ -560,10 +576,20 @@ public class PaymentService {
         if (currentPlan.isEmpty()) {
           throw new Exception("No Active Subscription");
         }
-        if (currentPlan.get().getSubscriptionPlan() == SubscriptionPlan.MONTHLY) {
-          priceAmountTag = "price_1Qs970DbrtjFAyfvny0ecIQz"; // Monthly plan price ID
-        } else {
-          priceAmountTag = "price_1Qs9QyDbrtjFAyfvQpwzPUAI"; // Annual plan price ID
+        String currentPlanName = currentPlan.get().getSubscriptionName();
+        if(currentPlanName.equals("Scale")){
+          if (currentPlan.get().getSubscriptionPlan() == SubscriptionPlan.MONTHLY) {
+            priceAmountTag = scaleMonthlyPriceId; // Monthly plan price ID
+          } else {
+            priceAmountTag = scaleYearlyPriceId; // Annual plan price ID
+          }
+        }
+        else {
+          if (currentPlan.get().getSubscriptionPlan() == SubscriptionPlan.MONTHLY) {
+            priceAmountTag =growthMonthlyPriceId; // Monthly plan price ID
+          } else {
+            priceAmountTag = growthYearlyPriceId; // Annual plan price ID
+          }
         }
 
         // Re Subscribe current Subscription
@@ -648,10 +674,16 @@ public class PaymentService {
                       .build();
 
               PaymentIntent paymentIntent = PaymentIntent.create(params);
+              // Off-session confirm has no subscription invoice, so invoice.payment_succeeded
+              // never fires. Apply the result here; the webhook often arrives before commit.
+              if (!"succeeded".equals(paymentIntent.getStatus())) {
+                throw new Exception(
+                    "Payment was not completed. Status: " + paymentIntent.getStatus());
+              }
               System.out.println("Payment successful. PaymentIntent ID: " + paymentIntent.getId());
 
               Payment payment = new Payment();
-              payment.setPaymentStatus(PaymentStatus.PENDING);
+              payment.setPaymentStatus(PaymentStatus.PAID);
               Long invoiceSeq = invoiceService.getNextInvoiceSequence();
               payment.setPaymentId("INV-"+invoiceSeq);
               payment.setPaymentType(PaymentType.CREDIT_CARD);
@@ -659,32 +691,23 @@ public class PaymentService {
               payment.setCompanyId(companyId);
               payment.setAmount(totalAmount.doubleValue());
               payment.setPlanSelected(SubscriptionPlan.MONTHLY);
-              payment.setStartDate(LocalDateTime.now());
-              payment.setEndDate(LocalDateTime.now().plusMonths(1).minusDays(1));
-
               payment.setPerson(upcomingSubscription.getPerson() - currentSubscription.getPerson());
               payment.setTransactionDate(LocalDateTime.now());
+              applyPaymentBillingPeriod(payment, currentSubscription);
 
               payment.setPaymentIntentId(paymentIntent.getId());
               if (paymentIntent.getLatestCharge() != null&& paymentIntent.getLatestChargeObject()!=null) {
                 payment.setChargeId(paymentIntent.getLatestChargeObject().getId());
               }
 
-              // Set invoiceId from subscription’s invoice id
-//              if (subscription.getLatestInvoice() != null) {
-//                payment.setInvoiceId(subscription.getLatestInvoice());
-//              }
               payment.setInvoiceId(paymentIntent.getInvoice());
               paymentRepository.save(payment);
 
-//              upcomingSubscription.setStatus(SubscriptionEnum.ACTIVE);
-              upcomingSubscription.setStatus(SubscriptionEnum.PENDING);
-              upcomingSubscription.setStripeCustomerId(currentSubscription.getStripeCustomerId());
-//              subscriptionRepository.delete(currentSubscription);
-              upcomingSubscription.setSubscriptionDate(currentSubscription.getSubscriptionDate());
-              upcomingSubscription.setExpiryDate(currentSubscription.getExpiryDate());
-              upcomingSubscription.setSubscriptionName(currentSubscription.getSubscriptionName());
+              upcomingSubscription.setStatus(SubscriptionEnum.ACTIVE);
+              alignToCurrentBillingPeriod(upcomingSubscription, currentSubscription);
+              preserveUpcomingPlanName(upcomingSubscription, currentSubscription);
               subscriptionRepository.save(upcomingSubscription);
+              subscriptionRepository.delete(currentSubscription);
             } else {
               throw new Exception("Stripe Customer ID or Payment Method ID is missing");
             }
@@ -739,8 +762,7 @@ public class PaymentService {
               payment.setCompanyId(companyId);
               payment.setAmount(amount * 1.00 * increasedPerson);
               payment.setPerson(increasedPerson);
-              payment.setStartDate(LocalDateTime.now());
-              payment.setEndDate(LocalDateTime.now().plusYears(1).minusDays(1));
+              applyPaymentBillingPeriod(payment, currentSubscription);
               payment.setPlanSelected(SubscriptionPlan.ANNUAL);
               payment.setTransactionDate(LocalDateTime.now());
               payment.setPaymentIntentId(paymentIntent.getId());
@@ -755,11 +777,8 @@ public class PaymentService {
               paymentRepository.save(payment);
 
               upcomingSubscription.setStatus(SubscriptionEnum.ACTIVE);
-              upcomingSubscription.setExpiryDate(currentSubscription.getExpiryDate());
-              upcomingSubscription.setSubscriptionDate(LocalDate.now());
-              upcomingSubscription.setStripeCustomerId(currentSubscription.getStripeCustomerId());
-//              subscriptionRepository.delete(currentSubscription);
-              upcomingSubscription.setSubscriptionName(currentSubscription.getSubscriptionName());
+              alignToCurrentBillingPeriod(upcomingSubscription, currentSubscription);
+              preserveUpcomingPlanName(upcomingSubscription, currentSubscription);
               subscriptionRepository.save(upcomingSubscription);
             } else {
               throw new Exception("Stripe Customer ID or Payment Method ID is missing");
@@ -769,6 +788,52 @@ public class PaymentService {
           }
         }
       }
+    }
+  }
+
+  /** Keep the active subscription's billing window when starting an upcoming plan mid-cycle. */
+  private static void alignToCurrentBillingPeriod(
+      com.quantumai.customer.entity.Subscription upcoming,
+      com.quantumai.customer.entity.Subscription current) {
+    if (upcoming == null || current == null) {
+      return;
+    }
+    upcoming.setSubscriptionDate(current.getSubscriptionDate());
+    upcoming.setExpiryDate(current.getExpiryDate());
+    upcoming.setStripeCustomerId(current.getStripeCustomerId());
+    upcoming.setStripeSubscriptionId(current.getStripeSubscriptionId());
+  }
+
+  private static void applyPaymentBillingPeriod(
+      Payment payment, com.quantumai.customer.entity.Subscription current) {
+    if (payment == null || current == null) {
+      return;
+    }
+    LocalDate periodStart = current.getSubscriptionDate();
+    LocalDate periodEnd = current.getExpiryDate();
+    if (periodStart != null) {
+      payment.setStartDate(periodStart.atStartOfDay());
+    }
+    if (periodEnd != null) {
+      payment.setEndDate(periodEnd.atTime(23, 59, 59));
+    }
+  }
+
+  /** Keep the plan name chosen when the UPCOMING subscription was created (e.g. Scale). */
+  private static void preserveUpcomingPlanName(
+      com.quantumai.customer.entity.Subscription upcoming,
+      com.quantumai.customer.entity.Subscription current) {
+    if (upcoming == null) {
+      return;
+    }
+    String upcomingName = upcoming.getSubscriptionName();
+    if (upcomingName != null && !upcomingName.isBlank()) {
+      return;
+    }
+    if (current != null
+        && current.getSubscriptionName() != null
+        && !current.getSubscriptionName().isBlank()) {
+      upcoming.setSubscriptionName(current.getSubscriptionName());
     }
   }
 }

@@ -2,6 +2,7 @@ package com.quantumai.customer.repository;
 
 import com.quantumai.customer.entity.Customer;
 import com.quantumai.customer.entity.StatusEnum;
+import com.quantumai.customer.entity.UserStatusEnum;
 import com.quantumai.customer.entity.Users;
 import java.util.List;
 import java.util.Optional;
@@ -10,6 +11,10 @@ import org.springframework.data.mongodb.repository.Query;
 
 public interface UsersRepository extends MongoRepository<Users, String>, CompanyScopedRepository {
   public List<Users> findByCompanyId(Long id);
+
+  long countByCompanyId(Long companyId);
+
+  long countByStatus(UserStatusEnum status);
 
   public Optional<Users> findByCompanyIdAndEmail(Long companyId, String email);
 

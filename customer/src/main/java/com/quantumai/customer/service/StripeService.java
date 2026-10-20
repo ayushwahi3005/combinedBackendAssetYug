@@ -4,6 +4,7 @@ import com.quantumai.customer.entity.CustomerStripeDetails;
 import com.quantumai.customer.entity.Payment;
 import com.quantumai.customer.entity.SubscriptionEnum;
 import com.quantumai.customer.entity.SubscriptionPlan;
+import com.quantumai.customer.entity.enums.SubscriptionName;
 import com.quantumai.customer.repository.CustomerStripeDetailsRepository;
 import com.quantumai.customer.repository.PaymentRepository;
 import com.quantumai.customer.repository.SubscriptionRepository;
@@ -37,6 +38,11 @@ public class StripeService {
   private static final Logger log = LoggerFactory.getLogger(StripeService.class);
   @Value("${stripe.secret.key}")
   private String secretKey;
+
+  private final String  growthMonthlyPriceId = "price_1UJwA1DbrtjFAyfvqM29jV3C"; // Replace with your actual price ID for growth monthly
+  private final String growthYearlyPriceId = "price_1UJwAYDbrtjFAyfvmw16s1M8"; // Replace with your actual price ID for growth yearly
+  private final String ScaleMonthlyPriceId = "price_1UJveLDbrtjFAyfvoDifD1JJ"; // Replace with your actual price ID for scale monthly
+  private final String ScaleYearlyPriceId = "price_1UJveuDbrtjFAyfvEOWIVwyx"; // Replace with your actual price ID for scale yearly
 
   @Autowired private CustomerStripeDetailsRepository customerStripeDetailsRepository;
 
@@ -251,6 +257,7 @@ public class StripeService {
       ZonedDateTime nextBillingDate;
       String priceAmountTag;
       SubscriptionPlan plan = subscriptionOptional.get().getSubscriptionPlan();
+      SubscriptionName subscriptionName = SubscriptionName.valueOf(subscriptionOptional.get().getSubscriptionName()) ;
       LocalDate expiryDate = subscriptionOptional.get().getExpiryDate();
 
       // ✅ Convert `LocalDate` to `ZonedDateTime`
@@ -265,11 +272,20 @@ public class StripeService {
               0, // Hours-Minutes-Seconds-Nanoseconds
               ZoneId.of("UTC") // Time Zone
               );
+      if(  subscriptionName == SubscriptionName.Scale) {
+        if (plan == SubscriptionPlan.MONTHLY) {
+          priceAmountTag = ScaleMonthlyPriceId;
+        } else {
+          priceAmountTag = ScaleYearlyPriceId;
+        }
 
-      if (plan == SubscriptionPlan.MONTHLY) {
-        priceAmountTag = "price_1Qs970DbrtjFAyfvny0ecIQz";
-      } else {
-        priceAmountTag = "price_1Qs9QyDbrtjFAyfvQpwzPUAI";
+      }
+      else {
+        if (plan == SubscriptionPlan.MONTHLY) {
+          priceAmountTag = growthMonthlyPriceId;
+        } else {
+          priceAmountTag = growthYearlyPriceId;
+        }
       }
 
       // ✅ Ensure `trial_end` does not exceed Stripe's 5-year restriction

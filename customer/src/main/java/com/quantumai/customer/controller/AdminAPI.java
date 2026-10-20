@@ -7,6 +7,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 
 import com.google.firebase.auth.FirebaseAuthException;
 import com.quantumai.customer.dto.AdminResetPassword;
+import com.quantumai.customer.dto.AdminDashboardDTO;
 import com.quantumai.customer.dto.AuthenticationRequestDTO;
 import com.quantumai.customer.dto.AuthenticationResponseDTO;
 import com.quantumai.customer.entity.Admin;
@@ -19,6 +20,7 @@ import com.quantumai.customer.exception.UserException;
 import com.quantumai.customer.repository.CustomerRepository;
 import com.quantumai.customer.repository.UsersRepository;
 import com.quantumai.customer.security.JwtService;
+import com.quantumai.customer.service.AdminDashboardService;
 import com.quantumai.customer.service.AdminService;
 import com.quantumai.customer.service.SubscriptionService;
 import com.quantumai.customer.service.UserService;
@@ -64,6 +66,8 @@ public class AdminAPI {
   @Autowired JwtService jwtService;
 
   @Autowired private SubscriptionService subscriptionService;
+
+  @Autowired private AdminDashboardService adminDashboardService;
 
   @Operation(summary = "Login", description = "Endpoint to login")
   @PostMapping("/login")
@@ -171,6 +175,13 @@ public class AdminAPI {
 //    System.out.println("working");
     return ResponseEntity.ok(usersRepository.findAll());
   }
+
+  @Operation(summary = "Get Admin Dashboard", description = "Aggregated live data for Super Admin home")
+  @GetMapping("/dashboard")
+  public ResponseEntity<AdminDashboardDTO> getDashboard() {
+    return ResponseEntity.ok(adminDashboardService.getDashboard());
+  }
+
   @Operation(summary = "Resend Firebase Verification Email", description = "Endpoint to resend firebase verification email")
   @PostMapping(value = "/resend-email-firebase-verification/{companyId}/{email}")
   public ResponseEntity<Map<String, String>> resendFirebaseVerificationEmail(

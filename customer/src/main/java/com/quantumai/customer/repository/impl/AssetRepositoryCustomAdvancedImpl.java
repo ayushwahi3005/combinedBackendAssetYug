@@ -6,6 +6,7 @@ import com.quantumai.customer.dto.AssetWithCustomFieldsDTO;
 import com.quantumai.customer.dto.PaginatedAssetResponseDTO;
 import com.quantumai.customer.entity.AssetCheckInOut;
 import com.quantumai.customer.entity.AssetExtraFields;
+import com.quantumai.customer.entity.AssetInspectionFrequency;
 import com.quantumai.customer.entity.Assets;
 import com.quantumai.customer.entity.CheckInOutStatus;
 import com.quantumai.customer.repository.AssetCheckInOutAdvance;
@@ -24,6 +25,7 @@ import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Repository;
 import com.quantumai.customer.util.AdvanceFilterUtils;
 
+import java.time.LocalDate;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -177,6 +179,8 @@ public class AssetRepositoryCustomAdvancedImpl implements AssetRepositoryCustomA
 
         List<String> assetIds = assets.stream().map(Assets::getId).collect(Collectors.toList());
         Map<String, List<AssetExtraFields>> customFieldsMap = fetchAllCustomFields(assetIds);
+        Map<String, Integer> dueFrequencyCountByAssetId = new HashMap<>();
+        Map<String, String> inspectionStatusByAssetId = inspectionStatuses(assetIds, dueFrequencyCountByAssetId);
 
         List<AssetWithCustomFieldsDTO> assetDTOs = assets.stream()
                 .map(asset -> convertToDTO(asset, null, customFieldsMap))
@@ -197,9 +201,58 @@ public class AssetRepositoryCustomAdvancedImpl implements AssetRepositoryCustomA
                             status -> asset.setCheckedInOutStatus(status.getStatus()),
                             () -> asset.setCheckedInOutStatus("Checked In")
                     );
+                    asset.setDueInspectionFrequencyCount(
+                            dueFrequencyCountByAssetId.getOrDefault(asset.getId(), 0));
+                    asset.setInspectionStatus(
+                            inspectionStatusByAssetId.getOrDefault(asset.getId(), "Up to Date"));
                     return asset;
                 })
                 .toList();
+    }
+
+    private Map<String, String> inspectionStatuses(List<String> assetIds, Map<String, Integer> overdueCounts) {
+        LocalDate currentDate = LocalDate.now();
+        String today = currentDate.toString();
+        String dueSoonStart = currentDate.minusDays(7).toString();
+        Query frequencyQuery = new Query(Criteria.where("assetId").in(assetIds));
+        frequencyQuery.fields().include("assetId").include("nextInspectionDate");
+
+        Map<String, String> statuses = new HashMap<>();
+        for (AssetInspectionFrequency frequency : mongoTemplate.find(frequencyQuery, AssetInspectionFrequency.class)) {
+            String assetId = frequency.getAssetId();
+            if (assetId == null) {
+                continue;
+            }
+            String nextInspectionDate = inspectionDate(frequency.getNextInspectionDate());
+            if (nextInspectionDate == null) {
+                statuses.putIfAbsent(assetId, "Up to Date");
+                continue;
+            }
+            if (nextInspectionDate.compareTo(today) > 0) {
+                if (!"Overdue".equals(statuses.get(assetId)) && !"Due Soon".equals(statuses.get(assetId))) {
+                    statuses.put(assetId, "Up to Date");
+                }
+                continue;
+            }
+            if (nextInspectionDate.compareTo(dueSoonStart) >= 0) {
+                if (!"Overdue".equals(statuses.get(assetId))) {
+                    statuses.put(assetId, "Due Soon");
+                }
+                continue;
+            }
+            overdueCounts.merge(assetId, 1, Integer::sum);
+            statuses.put(assetId, "Overdue");
+        }
+        return statuses;
+    }
+
+    private String inspectionDate(String nextInspectionDate) {
+        if (nextInspectionDate == null || nextInspectionDate.isBlank()) {
+            return null;
+        }
+        return nextInspectionDate.length() >= 10
+                ? nextInspectionDate.substring(0, 10)
+                : nextInspectionDate;
     }
 
     private PaginatedAssetResponseDTO emptyPaginatedResponse(AssetAdvancedFilterDTO filter) {

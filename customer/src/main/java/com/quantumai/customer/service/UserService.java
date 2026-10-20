@@ -20,6 +20,13 @@ public interface UserService {
    * @throws TheMailException If there's an error sending the email
    */
   void resendFirebaseVerificationEmail(String email, Long companyId) throws UserException, TheMailException, FirebaseAuthException, UserEmailAlreadyVerifiedException, TooManyAttemptException;
+
+  /**
+   * Send AssetYug verification email for signup (no companyId / auth required).
+   * Generates a Firebase verification link and sends it via backend SMTP template.
+   */
+  void sendFirebaseVerificationEmail(String email)
+      throws UserException, TheMailException, FirebaseAuthException, UserEmailAlreadyVerifiedException;
   
   void resendVerificationEmail(String email, Long companyId) throws UserException, TheMailException;
 

@@ -8,6 +8,7 @@ import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 public class UserNotificationRepositoryImpl {
@@ -60,7 +61,40 @@ public class UserNotificationRepositoryImpl {
         int skip = pageNumber * pageSize;
         query.skip(skip).limit(pageSize);
 
-        return mongoTemplate.find(query, UserNotification.class);
+        List<UserNotification> notifications = mongoTemplate.find(query, UserNotification.class);
+        notifications.forEach(n -> n.setTimeAgo(formatTimeAgo(n.getDeliveredAt())));
+        return notifications;
+    }
+
+    private static String formatTimeAgo(LocalDateTime deliveredAt) {
+        if (deliveredAt == null) {
+            return null;
+        }
+        long minutes = ChronoUnit.MINUTES.between(deliveredAt, LocalDateTime.now());
+        if (minutes < 1) {
+            return "Just now";
+        }
+        if (minutes < 60) {
+            return minutes + (minutes == 1 ? " minute ago" : " minutes ago");
+        }
+        long hours = ChronoUnit.HOURS.between(deliveredAt, LocalDateTime.now());
+        if (hours < 24) {
+            return hours + (hours == 1 ? " hour ago" : " hours ago");
+        }
+        long days = ChronoUnit.DAYS.between(deliveredAt, LocalDateTime.now());
+        if (days < 7) {
+            return days + (days == 1 ? " day ago" : " days ago");
+        }
+        long weeks = days / 7;
+        if (weeks < 5) {
+            return weeks + (weeks == 1 ? " week ago" : " weeks ago");
+        }
+        long months = days / 30;
+        if (months < 12) {
+            return months + (months == 1 ? " month ago" : " months ago");
+        }
+        long years = days / 365;
+        return years + (years == 1 ? " year ago" : " years ago");
     }
 
     /**

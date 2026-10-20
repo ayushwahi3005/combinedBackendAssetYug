@@ -11,8 +11,11 @@ import com.quantumai.customer.entity.InspectionStepValues;
 import com.quantumai.customer.entity.InspectionTemplateResult;
 import com.quantumai.customer.entity.AssetCategoryInspectionInstance;
 import com.quantumai.customer.entity.enums.InspectionInstanceStatus;
+import com.quantumai.customer.entity.CompanyInformation;
 import com.quantumai.customer.repository.AssetCategoryInspectionInstanceRepository;
 import com.quantumai.customer.repository.AssetsRepository;
+import com.quantumai.customer.repository.CompanyInformationRepository;
+import com.quantumai.customer.util.CompanyTimeZoneUtils;
 import com.quantumai.customer.util.LocationHierarchyUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.ss.usermodel.Row;
@@ -43,6 +46,9 @@ public class AssetInspectionServiceImpl implements AssetInspectionService {
 
     @Autowired
     private LocationHierarchyUtil locationHierarchyUtil;
+
+    @Autowired
+    private CompanyInformationRepository companyInformationRepository;
     @Override
     public List<UserInspectionAnalyticsDTO> getUserInspectionAnalytics(Long companyId, LocalDate startDate, LocalDate endDate) {
         List<AssetCategoryInspectionInstance> assetCategoryInspectionInstanceList =assetCategoryInspectionInstanceRepository.findByCompanyId(companyId);
@@ -251,6 +257,7 @@ public class AssetInspectionServiceImpl implements AssetInspectionService {
         }
         Assets myAsset = optionalAssets.get();
         DateTimeFormatter dateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+        String timeZone = resolveCompanyTimeZone(companyId);
 
         Map<String, AssetCategoryInspectionInstance> uniqueInspections = new LinkedHashMap<>();
         for (AssetCategoryInspectionInstance inspection : inspections) {
@@ -281,6 +288,7 @@ public class AssetInspectionServiceImpl implements AssetInspectionService {
                     "Performed By",
                     "Last Modified Date",
                     "Last Modified User",
+                    "Timezone",
                     "Notes"
             };
 
@@ -293,7 +301,7 @@ public class AssetInspectionServiceImpl implements AssetInspectionService {
             int overviewRowIndex = 1;
             for (AssetCategoryInspectionInstance inspection : uniqueInspections.values()) {
                 Row row = overviewSheet.createRow(overviewRowIndex++);
-                populateOverviewExportRow(row, myAsset, inspection, dateTimeFormatter);
+                populateOverviewExportRow(row, myAsset, inspection, dateTimeFormatter, timeZone);
             }
             for (int i = 0; i < overviewHeaders.length; i++) {
                 overviewSheet.autoSizeColumn(i);
@@ -312,7 +320,8 @@ public class AssetInspectionServiceImpl implements AssetInspectionService {
                     "Instruction Value",
                     "Notes",
                     "Last Modified Date",
-                    "Last Modified User"
+                    "Last Modified User",
+                    "Timezone"
             };
 
             Sheet detailedSheet = workbook.createSheet("Inspection Details");
@@ -326,11 +335,11 @@ public class AssetInspectionServiceImpl implements AssetInspectionService {
                 if (inspection.getStepValues() != null && !inspection.getStepValues().isEmpty()) {
                     for (InspectionStepValues step : inspection.getStepValues()) {
                         Row row = detailedSheet.createRow(detailedRowIndex++);
-                        populateDetailedExportRow(row, myAsset, inspection, step, dateTimeFormatter);
+                        populateDetailedExportRow(row, myAsset, inspection, step, dateTimeFormatter, timeZone);
                     }
                 } else {
                     Row row = detailedSheet.createRow(detailedRowIndex++);
-                    populateDetailedExportRow(row, myAsset, inspection, null, dateTimeFormatter);
+                    populateDetailedExportRow(row, myAsset, inspection, null, dateTimeFormatter, timeZone);
                 }
             }
             for (int i = 0; i < detailedHeaders.length; i++) {
@@ -367,6 +376,7 @@ public class AssetInspectionServiceImpl implements AssetInspectionService {
         }
 
         DateTimeFormatter dateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+        String timeZone = resolveCompanyTimeZone(companyId);
 
         try (Workbook workbook = new XSSFWorkbook();
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -389,6 +399,7 @@ public class AssetInspectionServiceImpl implements AssetInspectionService {
                     "Performed By",
                     "Last Modified Date",
                     "Last Modified User",
+                    "Timezone",
                     "Notes"
             };
 
@@ -401,7 +412,7 @@ public class AssetInspectionServiceImpl implements AssetInspectionService {
 
             for (AssetCategoryInspectionInstance inspection : uniqueInspections.values()) {
                 Row row = sheet.createRow(rowIndex++);
-                populateOverviewExportRow(row, myAsset, inspection, dateTimeFormatter);
+                populateOverviewExportRow(row, myAsset, inspection, dateTimeFormatter, timeZone);
             }
 
             for (int i = 0; i < headers.length; i++) {
@@ -417,7 +428,8 @@ public class AssetInspectionServiceImpl implements AssetInspectionService {
             Row row,
             Assets asset,
             AssetCategoryInspectionInstance inspection,
-            DateTimeFormatter dateTimeFormatter) {
+            DateTimeFormatter dateTimeFormatter,
+            String timeZone) {
         row.createCell(0).setCellValue(asset.getAssetId() != null ? asset.getAssetId() : 0);
         row.createCell(1).setCellValue(nullToEmpty(asset.getName()));
         row.createCell(2).setCellValue(locationHierarchyUtil.resolveAssetLocationName(asset));
@@ -431,13 +443,15 @@ public class AssetInspectionServiceImpl implements AssetInspectionService {
         row.createCell(7).setCellValue(nullToEmpty(inspection.getAssetCategoryInspectionName()));
         row.createCell(8).setCellValue(
                 inspection.getStatus() != null ? inspection.getStatus().toString() : "");
-        row.createCell(9).setCellValue(formatInspectionDateTime(inspection.getCreatedAt(), dateTimeFormatter));
+        row.createCell(9).setCellValue(formatInspectionDateTime(inspection.getCreatedAt(), dateTimeFormatter, timeZone));
         row.createCell(10).setCellValue(resolveDueDate(inspection));
-        row.createCell(11).setCellValue(resolveDateCompleted(inspection, dateTimeFormatter));
+        row.createCell(11).setCellValue(resolveDateCompleted(inspection, dateTimeFormatter, timeZone));
         row.createCell(12).setCellValue(nullToEmpty(inspection.getActionPerformedBy()));
-        row.createCell(13).setCellValue(formatInspectionDateTime(inspection.getUpdatedAt(), dateTimeFormatter));
+        row.createCell(13).setCellValue(formatInspectionDateTime(inspection.getUpdatedAt(), dateTimeFormatter, timeZone));
         row.createCell(14).setCellValue(nullToEmpty(inspection.getActionPerformedBy()));
-        row.createCell(15).setCellValue(nullToEmpty(inspection.getNotes()));
+        row.createCell(15).setCellValue(
+                CompanyTimeZoneUtils.timeZoneLabel(timeZone, inspectionReferenceUtc(inspection)));
+        row.createCell(16).setCellValue(nullToEmpty(inspection.getNotes()));
     }
 
     private void populateDetailedExportRow(
@@ -445,7 +459,8 @@ public class AssetInspectionServiceImpl implements AssetInspectionService {
             Assets asset,
             AssetCategoryInspectionInstance inspection,
             InspectionStepValues step,
-            DateTimeFormatter dateTimeFormatter) {
+            DateTimeFormatter dateTimeFormatter,
+            String timeZone) {
         row.createCell(0).setCellValue(asset.getAssetId() != null ? asset.getAssetId() : 0);
         row.createCell(1).setCellValue(nullToEmpty(asset.getName()));
         row.createCell(2).setCellValue(
@@ -455,14 +470,23 @@ public class AssetInspectionServiceImpl implements AssetInspectionService {
         row.createCell(3).setCellValue(nullToEmpty(inspection.getAssetCategoryInspectionName()));
         row.createCell(4).setCellValue(
                 inspection.getStatus() != null ? inspection.getStatus().toString() : "");
-        row.createCell(5).setCellValue(formatInspectionDateTime(inspection.getCreatedAt(), dateTimeFormatter));
-        row.createCell(6).setCellValue(resolveDateCompleted(inspection, dateTimeFormatter));
+        row.createCell(5).setCellValue(formatInspectionDateTime(inspection.getCreatedAt(), dateTimeFormatter, timeZone));
+        row.createCell(6).setCellValue(resolveDateCompleted(inspection, dateTimeFormatter, timeZone));
         row.createCell(7).setCellValue(nullToEmpty(inspection.getActionPerformedBy()));
         row.createCell(8).setCellValue(step != null ? nullToEmpty(step.getName()) : "");
         row.createCell(9).setCellValue(step != null ? nullToEmpty(step.getValue()) : "");
         row.createCell(10).setCellValue(nullToEmpty(inspection.getNotes()));
-        row.createCell(11).setCellValue(formatInspectionDateTime(inspection.getUpdatedAt(), dateTimeFormatter));
+        row.createCell(11).setCellValue(formatInspectionDateTime(inspection.getUpdatedAt(), dateTimeFormatter, timeZone));
         row.createCell(12).setCellValue(nullToEmpty(inspection.getActionPerformedBy()));
+        row.createCell(13).setCellValue(
+                CompanyTimeZoneUtils.timeZoneLabel(timeZone, inspectionReferenceUtc(inspection)));
+    }
+
+    private LocalDateTime inspectionReferenceUtc(AssetCategoryInspectionInstance inspection) {
+        if (inspection.getUpdatedAt() != null) {
+            return inspection.getUpdatedAt();
+        }
+        return inspection.getCreatedAt();
     }
 
     private String resolveDueDate(AssetCategoryInspectionInstance inspection) {
@@ -477,10 +501,12 @@ public class AssetInspectionServiceImpl implements AssetInspectionService {
     }
 
     private String resolveDateCompleted(
-            AssetCategoryInspectionInstance inspection, DateTimeFormatter dateTimeFormatter) {
+            AssetCategoryInspectionInstance inspection,
+            DateTimeFormatter dateTimeFormatter,
+            String timeZone) {
         if (inspection.getStatus() == InspectionInstanceStatus.COMPLETED
                 && inspection.getUpdatedAt() != null) {
-            return formatInspectionDateTime(inspection.getUpdatedAt(), dateTimeFormatter);
+            return formatInspectionDateTime(inspection.getUpdatedAt(), dateTimeFormatter, timeZone);
         }
         return "";
     }
@@ -489,8 +515,16 @@ public class AssetInspectionServiceImpl implements AssetInspectionService {
         return value != null ? value : "";
     }
 
-    private String formatInspectionDateTime(LocalDateTime dateTime, DateTimeFormatter formatter) {
-        return dateTime != null ? dateTime.format(formatter) : "";
+    private String formatInspectionDateTime(
+            LocalDateTime dateTime, DateTimeFormatter formatter, String timeZone) {
+        return CompanyTimeZoneUtils.formatDateTimeForExport(dateTime, timeZone, formatter);
+    }
+
+    private String resolveCompanyTimeZone(Long companyId) {
+        return companyInformationRepository.findById(companyId)
+                .map(CompanyInformation::getTimeZone)
+                .filter(timeZone -> timeZone != null && !timeZone.isBlank())
+                .orElse(CompanyTimeZoneUtils.UTC.getId());
     }
 
     @Override

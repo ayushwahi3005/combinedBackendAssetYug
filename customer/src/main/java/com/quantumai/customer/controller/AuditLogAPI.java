@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 @RestController
@@ -128,5 +129,12 @@ public class AuditLogAPI {
         return Arrays.stream(AuditModule.values())
                 .map(Enum::name)
                 .collect(Collectors.toList());
+    }
+
+    @Operation(summary = "Check if audit is enabled for company (Scale plan)")
+    @GetMapping("/enabled/{companyId}")
+    @PreAuthorize("@appSecurity.canView(authentication, #companyId, 'assets')")
+    public Map<String, Boolean> isAuditEnabled(@PathVariable Long companyId) {
+        return Map.of("enabled", auditService.isAuditEnabled(companyId));
     }
 }

@@ -71,6 +71,10 @@ public class UserServiceImpl implements UserService {
     @Value("${application.security.jwt.secret-key}")
     private String secretKey;
 
+    private static final String VERIFICATION_EMAIL_SUBJECT = "Verify your AssetYug account";
+    private static final String INVITATION_EMAIL_SUBJECT = "You're invited to join AssetYug";
+    private static final int INVITATION_EXPIRY_DAYS = 7;
+
     @Override
     public void resendFirebaseVerificationEmail(String email, Long companyId) throws UserException, TheMailException, FirebaseAuthException, UserEmailAlreadyVerifiedException {
         log.info("Resending Firebase verification email to: {} for company: {}", email, companyId);
@@ -83,44 +87,41 @@ public class UserServiceImpl implements UserService {
         }
         
         Users user = userOpt.get();
+        sendFirebaseVerificationEmailInternal(email, user.getFirstName());
+    }
+
+    @Override
+    public void sendFirebaseVerificationEmail(String email)
+            throws UserException, TheMailException, FirebaseAuthException, UserEmailAlreadyVerifiedException {
+        log.info("Sending Firebase verification email to: {}", email);
+        if (email == null || email.isBlank()) {
+            throw new UserException("Email is required");
+        }
+        String normalizedEmail = email.trim();
+        Optional<Users> userOpt = usersRepository.findByEmail(normalizedEmail);
+        String firstName = userOpt.map(Users::getFirstName).orElse(null);
+        sendFirebaseVerificationEmailInternal(normalizedEmail, firstName);
+    }
+
+    private void sendFirebaseVerificationEmailInternal(String email, String firstName)
+            throws UserException, TheMailException, FirebaseAuthException, UserEmailAlreadyVerifiedException {
         UserRecord userRecord = FirebaseAuth.getInstance().getUserByEmail(email);
-        // Check if user is already active
         if (userRecord.isEmailVerified()) {
-            log.warn("User {} is already active, no need to resend verification", email);
+            log.warn("User {} is already verified, no need to send verification", email);
             throw new UserEmailAlreadyVerifiedException("This email is already verified and active");
         }
-        
-        try {
-            // Generate Firebase email verification link
-            String verificationLink = FirebaseAuth.getInstance().generateEmailVerificationLink(email);
-            
-            // Customize the email content
-            String subject = "Verify Your Email - Action Required";
-            String message = String.format(
-                "Hello %s,\n\n" +
-                "Please verify your email address by clicking the link below to complete your registration.\n\n" +
-                "%s\n\n" +
-                "This link will expire in 24 hours.\n\n" +
-                "If you did not create an account, please ignore this email.\n\n" +
-                "Best regards,\nThe Team",
-                email.split("@")[0], // Use the part before @ as the name
-                verificationLink
-            );
-            
-            // Send the verification email
-            sendSimpleMessage(email, subject, message);
-            log.info("Firebase verification email sent successfully to: {}", email);
 
+        try {
+            String verificationLink = FirebaseAuth.getInstance().generateEmailVerificationLink(email);
+            sendVerificationEmail(email, resolveDisplayFirstName(firstName, email), verificationLink);
+            log.info("Firebase verification email sent successfully to: {}", email);
         } catch (FirebaseAuthException e) {
             log.error("Failed to generate verification link", e);
-            throw new RuntimeException("Failed to generate verification link", e);
-
+            throw e;
         } catch (MailException e) {
             log.error("Failed to send email", e);
-            throw new TheMailException(
-                    "Failed to send verification email.",
-                    e
-            );}
+            throw new TheMailException("Failed to send verification email.", e);
+        }
     }
     
     @Override
@@ -133,21 +134,78 @@ public class UserServiceImpl implements UserService {
         if (user.getStatus() != UserStatusEnum.inActive) {
             throw new UserException("User is already verified or active");
         }
-        // Trigger Firebase to send the verification email
         try {
-            // Firebase user lookup (optional, can be used for validation)
             String link = FirebaseAuth.getInstance().generateEmailVerificationLink(user.getEmail());
-            // Optionally, send this link via your backend email for customization, but Firebase will send if configured
-            // For now, send using backend for audit/logging
-            sendSimpleMessage(user.getEmail(), "Verify your email", "Please verify your email using this link: " + link);
+            String firstName = resolveDisplayFirstName(user.getFirstName(), user.getEmail());
+            sendVerificationEmail(user.getEmail(), firstName, link);
+        } catch (TheMailException e) {
+            throw e;
         } catch (Exception e) {
             throw new UserException("Failed to trigger Firebase verification email: " + e.getMessage());
         }
     }
 
+    private void sendVerificationEmail(String to, String firstName, String verificationLink)
+            throws TheMailException {
+        try {
+            MimeMessage message = emailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(message, true);
+            helper.setTo(to);
+            helper.setSubject(VERIFICATION_EMAIL_SUBJECT);
+            helper.setText(
+                    buildVerificationEmailPlainText(firstName, verificationLink),
+                    buildVerificationEmailHtml(firstName, verificationLink));
+            emailSender.send(message);
+        } catch (Exception ex) {
+            MailException mailException = ex instanceof MailException
+                    ? (MailException) ex
+                    : new org.springframework.mail.MailSendException("Failed to send email: " + ex.getMessage(), ex);
+            throw new TheMailException("Failed to send verification email: " + ex.getMessage(), mailException);
+        }
+    }
 
-    private static final String INVITATION_EMAIL_SUBJECT = "You're invited to join AssetYug";
-    private static final int INVITATION_EXPIRY_DAYS = 7;
+    private String buildVerificationEmailPlainText(String firstName, String verificationLink) {
+        return String.format(
+                "Hi %s,%n%n"
+                        + "Welcome to AssetYug!%n%n"
+                        + "Your account is ready. Verify your email address to activate your account and get started.%n%n"
+                        + "Verify My Email:%n"
+                        + "%s%n%n"
+                        + "Once your email is verified, you can sign in and start managing your assets, customers, "
+                        + "inspections, and asset activity—all in one place.%n%n"
+                        + "If you did not create an AssetYug account, you can safely ignore this email.%n%n"
+                        + "Best,%n"
+                        + "The AssetYug Team%n%n"
+                        + "AssetYug%n"
+                        + "Track. Manage. Optimize.",
+                firstName,
+                verificationLink);
+    }
+
+    private String buildVerificationEmailHtml(String firstName, String verificationLink) {
+        return String.format(
+                """
+                <html>
+                <body style="font-family: Arial, sans-serif; color: #333333; line-height: 1.6;">
+                  <p>Hi %s,</p>
+                  <p>Welcome to AssetYug!</p>
+                  <p>Your account is ready. Verify your email address to activate your account and get started.</p>
+                  <p style="margin: 24px 0;">
+                    <a href="%s" style="background-color: #2563eb; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; display: inline-block; font-weight: bold;">Verify My Email</a>
+                  </p>
+                  <p>Once your email is verified, you can sign in and start managing your assets, customers, inspections, and asset activity—all in one place.</p>
+                  <p>If you did not create an AssetYug account, you can safely ignore this email.</p>
+                  <p>Best,<br>The AssetYug Team</p>
+                  <p style="margin-top: 24px;">
+                    <strong>AssetYug</strong><br>
+                    <span style="color: #666666;">Track. Manage. Optimize.</span>
+                  </p>
+                </body>
+                </html>
+                """,
+                firstName,
+                verificationLink);
+    }
 
     @Override
     public void sendInvitationEmail(Mail mail, String invitationLink, String organizationName)

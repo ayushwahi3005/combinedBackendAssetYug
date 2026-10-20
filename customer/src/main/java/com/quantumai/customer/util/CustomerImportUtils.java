@@ -5,8 +5,12 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.Arrays;
 import java.util.List;
+import java.util.regex.Pattern;
 
 public final class CustomerImportUtils {
+
+  private static final Pattern IMPORT_EMAIL_PATTERN =
+      Pattern.compile("^[\\w.+-]+@[\\w.-]+\\.[a-zA-Z]{2,}$");
 
   private static final List<DateTimeFormatter> DATE_FORMATTERS =
       Arrays.asList(
@@ -21,6 +25,14 @@ public final class CustomerImportUtils {
 
   public static boolean isBlank(String value) {
     return value == null || value.trim().isEmpty();
+  }
+
+  /** Import validation: requires local@domain.tld with a 2+ letter TLD. */
+  public static boolean isValidImportEmail(String email) {
+    if (isBlank(email)) {
+      return true;
+    }
+    return IMPORT_EMAIL_PATTERN.matcher(email.trim()).matches();
   }
 
   public static String normalizeMappedField(String mappedField) {

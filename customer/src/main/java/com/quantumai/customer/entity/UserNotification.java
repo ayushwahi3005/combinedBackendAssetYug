@@ -25,6 +25,7 @@ public class UserNotification {
     private boolean isRead;
     private LocalDateTime readAt;
     private LocalDateTime deliveredAt;
+    private String timeAgo;
 
     @DBRef
     private Notification notification;

@@ -21,6 +21,7 @@ import com.quantumai.customer.service.ActiveSessionService;
 import com.quantumai.customer.service.AuditService;
 import com.quantumai.customer.service.CustomerService;
 import com.quantumai.customer.service.TrialService;
+import com.quantumai.customer.service.UserService;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -48,6 +49,7 @@ import org.springframework.web.bind.annotation.*;
 public class CustomerAPI {
 
   @Autowired private CustomerService customerService;
+  @Autowired private UserService userService;
   @Autowired private ActiveSessionService activeSessionService;
   @Autowired private TrialService trialService;
   @Autowired private AuditService auditService;
@@ -63,6 +65,19 @@ public class CustomerAPI {
   @GetMapping(value = "/working")
   public ResponseEntity<String> working() throws Exception {
     return ResponseEntity.ok("Working OK");
+  }
+
+  @Operation(
+      summary = "Send Verification Email",
+      description = "Public signup endpoint: generates Firebase verify link and sends AssetYug template")
+  @PostMapping(value = "/send-verification-email/{email}")
+  public ResponseEntity<Map<String, String>> sendVerificationEmail(@PathVariable String email)
+      throws UserException, TheMailException, FirebaseAuthException, UserEmailAlreadyVerifiedException {
+    userService.sendFirebaseVerificationEmail(email);
+    return ResponseEntity.ok(
+        Map.of(
+            "status", "success",
+            "message", "Verification email has been sent successfully"));
   }
 
   @Operation(summary = "Check User Name", description = "Endpoint to check user name")
