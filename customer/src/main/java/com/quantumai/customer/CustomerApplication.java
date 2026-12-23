@@ -3,7 +3,10 @@ package com.quantumai.customer;
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.firebase.FirebaseApp;
 import com.google.firebase.FirebaseOptions;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -25,7 +28,7 @@ public class CustomerApplication {
           new FirebaseOptions.Builder()
               .setCredentials(
                   GoogleCredentials.fromStream(
-                      new ClassPathResource("upkeep.json").getInputStream()))
+                      firebaseCredentials()))
               .setDatabaseUrl("https://upkeep-22aee.firebaseio.com")
               .build();
       if (FirebaseApp.getApps().isEmpty()) {
@@ -34,5 +37,13 @@ public class CustomerApplication {
     } catch (IOException e) {
       e.printStackTrace();
     }
+  }
+
+  private static InputStream firebaseCredentials() throws IOException {
+    String json = System.getenv("FIREBASE_SERVICE_ACCOUNT");
+    if (json != null && !json.isBlank()) {
+      return new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8));
+    }
+    return new ClassPathResource("upkeep.json").getInputStream();
   }
 }
