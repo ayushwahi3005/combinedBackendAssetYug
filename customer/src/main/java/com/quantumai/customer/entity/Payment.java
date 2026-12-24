@@ -44,6 +44,8 @@ public class Payment {
   private String paymentIntentId;
   private String chargeId;
   private String invoiceId;
+  // Set on add-user charges: the UPCOMING subscription to start once this payment succeeds.
+  private String upcomingSubscriptionId;
 
   private String createdBy;
   private String lastUpdatedBy;

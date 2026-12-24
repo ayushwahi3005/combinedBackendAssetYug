@@ -137,6 +137,14 @@ public class ExceptionControllerAdvice {
     return new ResponseEntity<>(errorInfo, HttpStatus.BAD_REQUEST);
   }
 
+  @ExceptionHandler(PaymentPendingException.class)
+  public ResponseEntity<ErrorInfo> PaymentPendingException(PaymentPendingException exception) {
+    ErrorInfo errorInfo = new ErrorInfo();
+    errorInfo.setErrorMessage(exception.getMessage());
+    errorInfo.setErrorCode(HttpStatus.CONFLICT.value());
+    return new ResponseEntity<>(errorInfo, HttpStatus.CONFLICT);
+  }
+
   @ExceptionHandler(PlanPersonException.class)
   public ResponseEntity<ErrorInfo> PlanPersonException(PlanPersonException exception) {
     ErrorInfo errorInfo = new ErrorInfo();

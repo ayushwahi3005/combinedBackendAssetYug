@@ -1,6 +1,7 @@
 package com.quantumai.customer.service;
 
 import com.quantumai.customer.entity.*;
+import com.quantumai.customer.exception.PaymentPendingException;
 import com.quantumai.customer.exception.PlanDowngradeException;
 import com.quantumai.customer.exception.PlanPersonException;
 import com.quantumai.customer.repository.CustomerStripeDetailsRepository;
@@ -623,6 +624,8 @@ public class PaymentService {
 
   public void startUpcomingSubscriptionStripe(Long companyId, String companyName, String email)
       throws PlanDowngradeException, Exception {
+    // Runs first: it can start the upcoming plan itself if an earlier charge has since succeeded.
+    requireNoPendingPayment(companyId);
     List<com.quantumai.customer.entity.Subscription> subscriptionList =
         subscriptionRepository.findByCompanyId(companyId);
     Optional<com.quantumai.customer.entity.Subscription> optionalUpcomingPlan =
@@ -676,14 +679,16 @@ public class PaymentService {
               PaymentIntent paymentIntent = PaymentIntent.create(params);
               // Off-session confirm has no subscription invoice, so invoice.payment_succeeded
               // never fires. Apply the result here; the webhook often arrives before commit.
-              if (!"succeeded".equals(paymentIntent.getStatus())) {
+              boolean processing = "processing".equals(paymentIntent.getStatus());
+              if (!processing && !"succeeded".equals(paymentIntent.getStatus())) {
                 throw new Exception(
                     "Payment was not completed. Status: " + paymentIntent.getStatus());
               }
-              System.out.println("Payment successful. PaymentIntent ID: " + paymentIntent.getId());
+              System.out.println("Payment " + paymentIntent.getStatus() + ". PaymentIntent ID: " + paymentIntent.getId());
 
               Payment payment = new Payment();
-              payment.setPaymentStatus(PaymentStatus.PAID);
+              payment.setPaymentStatus(processing ? PaymentStatus.PENDING : PaymentStatus.PAID);
+              payment.setUpcomingSubscriptionId(upcomingSubscription.getId());
               Long invoiceSeq = invoiceService.getNextInvoiceSequence();
               payment.setPaymentId("INV-"+invoiceSeq);
               payment.setPaymentType(PaymentType.CREDIT_CARD);
@@ -703,11 +708,9 @@ public class PaymentService {
               payment.setInvoiceId(paymentIntent.getInvoice());
               paymentRepository.save(payment);
 
-              upcomingSubscription.setStatus(SubscriptionEnum.ACTIVE);
-              alignToCurrentBillingPeriod(upcomingSubscription, currentSubscription);
-              preserveUpcomingPlanName(upcomingSubscription, currentSubscription);
-              subscriptionRepository.save(upcomingSubscription);
-              subscriptionRepository.delete(currentSubscription);
+              if (!processing) {
+                activateUpgrade(upcomingSubscription, currentSubscription);
+              }
             } else {
               throw new Exception("Stripe Customer ID or Payment Method ID is missing");
             }
@@ -751,10 +754,16 @@ public class PaymentService {
                       .build();
 
               PaymentIntent paymentIntent = PaymentIntent.create(params);
-              System.out.println("Payment successful. PaymentIntent ID: " + paymentIntent.getId());
+              boolean processing = "processing".equals(paymentIntent.getStatus());
+              if (!processing && !"succeeded".equals(paymentIntent.getStatus())) {
+                throw new Exception(
+                    "Payment was not completed. Status: " + paymentIntent.getStatus());
+              }
+              System.out.println("Payment " + paymentIntent.getStatus() + ". PaymentIntent ID: " + paymentIntent.getId());
 
               Payment payment = new Payment();
-              payment.setPaymentStatus(PaymentStatus.PENDING);
+              payment.setPaymentStatus(processing ? PaymentStatus.PENDING : PaymentStatus.PAID);
+              payment.setUpcomingSubscriptionId(upcomingSubscription.getId());
               Long invoiceSeq = invoiceService.getNextInvoiceSequence();
               payment.setPaymentId("INV-"+invoiceSeq);
               payment.setPaymentType(PaymentType.CREDIT_CARD);
@@ -776,10 +785,9 @@ public class PaymentService {
 
               paymentRepository.save(payment);
 
-              upcomingSubscription.setStatus(SubscriptionEnum.ACTIVE);
-              alignToCurrentBillingPeriod(upcomingSubscription, currentSubscription);
-              preserveUpcomingPlanName(upcomingSubscription, currentSubscription);
-              subscriptionRepository.save(upcomingSubscription);
+              if (!processing) {
+                activateUpgrade(upcomingSubscription, currentSubscription);
+              }
             } else {
               throw new Exception("Stripe Customer ID or Payment Method ID is missing");
             }
@@ -788,6 +796,60 @@ public class PaymentService {
           }
         }
       }
+    }
+  }
+
+  /** Records a payment's outcome and, for a successful add-user charge, starts the upcoming plan. */
+  public void settlePayment(Payment payment, boolean succeeded) {
+    if (payment.getPaymentStatus() == PaymentStatus.PAID) {
+      return;
+    }
+    if (succeeded && payment.getUpcomingSubscriptionId() != null) {
+      subscriptionRepository
+          .findById(payment.getUpcomingSubscriptionId())
+          .filter(upcoming -> upcoming.getStatus() == SubscriptionEnum.UPCOMING)
+          .ifPresent(
+              upcoming ->
+                  activateUpgrade(
+                      upcoming,
+                      subscriptionRepository
+                          .findByCompanyIdAndStatus(payment.getCompanyId(), SubscriptionEnum.ACTIVE)
+                          .orElse(null)));
+    }
+    payment.setPaymentStatus(succeeded ? PaymentStatus.PAID : PaymentStatus.FAILED);
+    paymentRepository.save(payment);
+  }
+
+  /**
+   * Rejects while a payment is still pending. Asks Stripe first, so a missed webhook can't leave a
+   * company blocked forever.
+   */
+  private void requireNoPendingPayment(Long companyId) throws StripeException {
+    for (Payment payment :
+        paymentRepository.findByCompanyIdAndPaymentStatusOrderByTransactionDateDesc(
+            companyId, PaymentStatus.PENDING)) {
+      String status =
+          payment.getPaymentIntentId() == null
+              ? ""
+              : PaymentIntent.retrieve(payment.getPaymentIntentId()).getStatus();
+      switch (status) {
+        case "succeeded" -> settlePayment(payment, true);
+        case "canceled", "requires_payment_method" -> settlePayment(payment, false);
+        default -> throw new PaymentPendingException(
+            "A payment is still pending. You can start the upcoming subscription once it completes.");
+      }
+    }
+  }
+
+  private void activateUpgrade(
+      com.quantumai.customer.entity.Subscription upcoming,
+      com.quantumai.customer.entity.Subscription current) {
+    upcoming.setStatus(SubscriptionEnum.ACTIVE);
+    alignToCurrentBillingPeriod(upcoming, current);
+    preserveUpcomingPlanName(upcoming, current);
+    subscriptionRepository.save(upcoming);
+    if (current != null) {
+      subscriptionRepository.delete(current);
     }
   }
 

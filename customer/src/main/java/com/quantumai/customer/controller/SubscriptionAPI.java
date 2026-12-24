@@ -111,6 +111,8 @@ public class SubscriptionAPI {
     companyInformation.ifPresent((data)->{
         try {
             subscriptionService.startUpcomingSubscription(companyId, data.getCompanyName(), email);
+        } catch (RuntimeException e) {
+            throw e;
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
