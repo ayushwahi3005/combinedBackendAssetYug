@@ -98,7 +98,7 @@ public class PaymentService {
      if (planSelected == SubscriptionPlan.MONTHLY) {
        priceAmountTag = growthMonthlyPriceId; // Monthly plan price ID
      } else {
-       priceAmountTag = growthMonthlyPriceId; // Annual plan price ID
+       priceAmountTag = growthYearlyPriceId; // Annual plan price ID
      }
    }
 
