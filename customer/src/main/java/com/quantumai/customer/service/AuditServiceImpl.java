@@ -17,6 +17,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -106,6 +107,7 @@ public class AuditServiceImpl implements AuditService {
 
     @Override
     public PaginatedResultDTO<AuditLog> getAuditLogs(AuditLogFilterDTO filter) {
+        requireScaleSubscription(filter.getCompanyId());
         // Build criteria from all provided filter fields (combined with AND)
         List<Criteria> criteriaList = new ArrayList<>();
         criteriaList.add(Criteria.where("companyId").is(filter.getCompanyId()));
@@ -156,6 +158,7 @@ public class AuditServiceImpl implements AuditService {
 
     @Override
     public List<AuditLog> getEntityAuditTrail(Long companyId, String entityId, AuditModule module) {
+        requireScaleSubscription(companyId);
         Criteria criteria = Criteria.where("companyId").is(companyId)
                 .and("entityId").is(entityId);
         if (module != null) {
@@ -263,7 +266,13 @@ public class AuditServiceImpl implements AuditService {
         return module.name().toLowerCase().replace("_", " ");
     }
 
-    /** Audit logging is available only on an active Scale subscription. */
+    private void requireScaleSubscription(Long companyId) {
+        if (!hasScaleSubscription(companyId)) {
+            throw new AccessDeniedException("Audit logs are available only with an active Scale subscription.");
+        }
+    }
+
+    /** Audit logging is available only on an active, unexpired Scale subscription. */
     private boolean hasScaleSubscription(Long companyId) {
         if (companyId == null) {
             return false;
@@ -271,6 +280,9 @@ public class AuditServiceImpl implements AuditService {
         Optional<Subscription> active =
             subscriptionRepository.findByCompanyIdAndStatus(companyId, SubscriptionEnum.ACTIVE);
         return active
+            .filter(subscription ->
+                subscription.getExpiryDate() != null
+                    && !subscription.getExpiryDate().isBefore(java.time.LocalDate.now()))
             .map(Subscription::getSubscriptionName)
             .filter(name -> name != null && !name.isBlank())
             .map(name -> "Scale".equalsIgnoreCase(name.trim()))
