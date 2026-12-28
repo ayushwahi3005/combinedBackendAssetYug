@@ -44,6 +44,7 @@ public class CustomerApplication {
     if (json != null && !json.isBlank()) {
       return new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8));
     }
+     log.warn("FIREBASE_SERVICE_ACCOUNT not found. Loading upkeep.json from classpath.");
     return new ClassPathResource("upkeep.json").getInputStream();
   }
 }
