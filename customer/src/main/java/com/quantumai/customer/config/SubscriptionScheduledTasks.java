@@ -12,6 +12,7 @@ import com.quantumai.customer.service.EmailService;
 import com.quantumai.customer.service.NotificationService;
 import com.quantumai.customer.service.PurgeService;
 import com.quantumai.customer.service.SubscriptionService;
+import com.quantumai.customer.entity.StatusEnum;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -98,50 +99,50 @@ public class SubscriptionScheduledTasks {
                 user.getFirstName()));
     }
     private void notifyUpcomingSubscriptionUserReduction() {
-    LocalDate notificationDate = LocalDate.now().plusDays(7);
+        LocalDate notificationDate = LocalDate.now().plusDays(7);
 
-    subscriptionRepository.findByStatus(SubscriptionEnum.UPCOMING).stream()
-            .filter(subscription -> subscription.getSubscriptionDate() != null
-                    && subscription.getSubscriptionDate().equals(notificationDate)
-                    && subscription.getCompanyId() != null
-                    && subscription.getPerson() != null)
-            .forEach(subscription -> {
-                long activeUserCount = usersRepository.countByCompanyIdAndStatus(
-                        subscription.getCompanyId(), StatusEnum.active);
+        subscriptionRepository.findByStatus(SubscriptionEnum.UPCOMING).stream()
+                .filter(subscription -> subscription.getSubscriptionDate() != null
+                        && subscription.getSubscriptionDate().equals(notificationDate)
+                        && subscription.getCompanyId() != null
+                        && subscription.getPerson() != null)
+                .forEach(subscription -> {
+                    long activeUserCount = usersRepository.countByCompanyIdAndStatus(
+                            subscription.getCompanyId(), StatusEnum.active);
 
-                if (activeUserCount <= subscription.getPerson()) {
-                    return;
-                }
+                    if (activeUserCount <= subscription.getPerson()) {
+                        return;
+                    }
 
-                long usersToDeactivate = activeUserCount - subscription.getPerson();
-                String message = "Your upcoming subscription starts on "
-                        + subscription.getSubscriptionDate() + " and includes "
-                        + subscription.getPerson() + " user seats, but "
-                        + activeUserCount + " users are currently active. Please deactivate at least "
-                        + usersToDeactivate
-                        + " user(s) before it starts to avoid losing access, or update your subscription.";
+                    long usersToDeactivate = activeUserCount - subscription.getPerson();
+                    String message = "Your upcoming subscription starts on "
+                            + subscription.getSubscriptionDate() + " and includes "
+                            + subscription.getPerson() + " user seats, but "
+                            + activeUserCount + " users are currently active. Please deactivate at least "
+                            + usersToDeactivate
+                            + " user(s) before it starts to avoid losing access, or update your subscription.";
 
-                Notification notification = new Notification(
-                        "", "Upcoming subscription user limit", message,
-                        NotificationType.COMPANY, "", subscription.getCompanyId(),
-                        LocalDateTime.now(), null);
+                    Notification notification = new Notification(
+                            "", "Upcoming subscription user limit", message,
+                            NotificationType.COMPANY, "", subscription.getCompanyId(),
+                            LocalDateTime.now(), null);
 
-                notificationService.sendNotificationToAdmin(
-                        subscription.getCompanyId(), notification);
-                emailAdmins(subscription, message);
-            });
-}
+                    notificationService.sendNotificationToAdmin(
+                            subscription.getCompanyId(), notification);
+                    emailAdmins(subscription, message);
+                });
+    }
 
-private void emailAdmins(Subscription subscription, String message) {
-    List<Users> admins = usersRepository.findByCompanyId(subscription.getCompanyId()).stream()
-            .filter(user -> user.getRole() != null
-                    && "ADMIN".equals(user.getRole().getName()))
-            .toList();
+    private void emailAdmins(Subscription subscription, String message) {
+        List<Users> admins = usersRepository.findByCompanyId(subscription.getCompanyId()).stream()
+                .filter(user -> user.getRole() != null
+                        && "ADMIN".equals(user.getRole().getName()))
+                .toList();
 
-    admins.forEach(admin -> emailService.sendEmail(
-            admin.getEmail(),
-            "AssetYug - Upcoming subscription user limit",
-            message,
-            admin.getFirstName()));
-}
+        admins.forEach(admin -> emailService.sendEmail(
+                admin.getEmail(),
+                "AssetYug - Upcoming subscription user limit",
+                message,
+                admin.getFirstName()));
+    }
 }
