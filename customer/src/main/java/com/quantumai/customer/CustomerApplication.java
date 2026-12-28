@@ -34,6 +34,12 @@ public class CustomerApplication {
       if (FirebaseApp.getApps().isEmpty()) {
         FirebaseApp.initializeApp(options);
       }
+      String username = environment.getProperty("spring.mail.username");
+  String password = environment.getProperty("spring.mail.password");
+  log.info("SMTP config loaded: usernamePresent={}, passwordPresent={}",
+      username != null && !username.isBlank(),
+      password != null && !password.isBlank());
+
     } catch (IOException e) {
       e.printStackTrace();
     }
