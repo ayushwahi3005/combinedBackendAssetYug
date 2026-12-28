@@ -16,6 +16,8 @@ public class AssetFile {
   private String fileName;
   private LocalDateTime uploadDateTime;
   private byte[] file;
+  private String s3Key;
+  private String contentType;
   private Long companyId;
   private String uploadedBy;
 

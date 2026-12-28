@@ -76,6 +76,8 @@ public class CompanyCustomerServiceImpl implements CompanyCustomerService {
   @Autowired
   CompanyCustomerFileRepository companyCustomerFileRepository;
 
+  @Autowired private S3StorageService s3StorageService;
+
   @Autowired
   private CompanyCustomerShowFieldsRepository companyCustomerShowFieldsRepository;;
 
@@ -633,21 +635,17 @@ public class CompanyCustomerServiceImpl implements CompanyCustomerService {
   @Override
   public CompanyCustomerFile addCompanyCustomerFile(MultipartFile file, String companyCustomerId)
       throws IOException {
-    // TODO Auto-generated method stub
-    String fileName = StringUtils.cleanPath(file.getOriginalFilename());
-    System.out.println("Add File working-----------------------------------//////");
+    String fileName =
+        StringUtils.cleanPath(file.getOriginalFilename() == null ? "upload" : file.getOriginalFilename());
     CompanyCustomerFile assetFile = new CompanyCustomerFile();
     assetFile.setCompanyCustomerId(companyCustomerId);
 
     assetFile.setFileName(fileName);
     assetFile.setUploadDateTime(LocalDateTime.now());
-
-    try {
-      assetFile.setFile(file.getBytes());
-    } catch (IOException e) {
-      // Handle file read error
-      throw new IOException("Failed to read file: " + fileName, e);
-    }
+    assetFile.setContentType(
+        file.getContentType() == null ? "application/octet-stream" : file.getContentType());
+    assetFile.setS3Key(s3StorageService.newKey("company-customer-files/" + companyCustomerId, fileName));
+    s3StorageService.upload(assetFile.getS3Key(), file.getBytes(), assetFile.getContentType());
 
     return companyCustomerFileRepository.save(assetFile);
   }
@@ -655,20 +653,17 @@ public class CompanyCustomerServiceImpl implements CompanyCustomerService {
   @Override
   public List<CompanyCustomerFileDTO> getCompanyCustomerFile(String companyCustomerId) {
     // TODO Auto-generated method stub
-    System.out.println("Inside getCompanyCustomerFile" + companyCustomerId);
     List<CompanyCustomerFile> companyCustomerList = companyCustomerFileRepository
         .findByCompanyCustomerId(companyCustomerId);
-    System.out.println(companyCustomerList.size());
     if (companyCustomerList.size() == 0) {
       return null;
     } else {
-      System.out.println("Else filr");
       List<CompanyCustomerFileDTO> companyCustomerListDTOList = new ArrayList<>();
       companyCustomerList.stream()
           .forEach(
               (x) -> {
                 CompanyCustomerFileDTO assetFileDTO = modelMapper.map(x, CompanyCustomerFileDTO.class);
-
+                assetFileDTO.setFile(getFileContent(x));
                 companyCustomerListDTOList.add(assetFileDTO);
               });
 
@@ -700,13 +695,26 @@ public class CompanyCustomerServiceImpl implements CompanyCustomerService {
     Optional<CompanyCustomerFile> companyCustomerFile = companyCustomerFileRepository.findById(id);
     CompanyCustomerFileDTO companyCustomerFileDTO = modelMapper.map(companyCustomerFile.get(),
         CompanyCustomerFileDTO.class);
+    companyCustomerFileDTO.setFile(getFileContent(companyCustomerFile.get()));
     return companyCustomerFileDTO;
   }
 
   @Override
   public void deleteFile(String id) {
-    // TODO Auto-generated method stub
-    companyCustomerFileRepository.deleteById(id);
+    companyCustomerFileRepository.findById(id).ifPresent(
+        file -> {
+          if (file.getS3Key() != null) {
+            s3StorageService.delete(file.getS3Key());
+          }
+          companyCustomerFileRepository.delete(file);
+        });
+  }
+
+  private byte[] getFileContent(CompanyCustomerFile file) {
+    if (file.getS3Key() != null) {
+      return s3StorageService.download(file.getS3Key());
+    }
+    return file.getFile();
   }
 
   @Override

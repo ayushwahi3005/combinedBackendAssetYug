@@ -15,6 +15,8 @@ public class CompanyCustomerFile {
   private String companyCustomerId;
   private String fileName;
   private byte[] file;
+  private String s3Key;
+  private String contentType;
   private LocalDateTime uploadDateTime;
     private Long companyId;
 

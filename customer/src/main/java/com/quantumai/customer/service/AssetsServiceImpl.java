@@ -60,6 +60,8 @@ import com.quantumai.customer.dto.AssetTemplateFieldsDTO;
 @Slf4j
 public class AssetsServiceImpl implements AssetsService {
 
+  @Autowired private S3StorageService s3StorageService;
+
   @Autowired private AssetFileRepository assetFileRepository;
 
   @Autowired private AssetCategoryRepository assetCategoryRepository;
@@ -258,12 +260,44 @@ public class AssetsServiceImpl implements AssetsService {
 
   @Override
   public void addImage(AssetImageDTO assetImageDTO) throws Exception {
-    // TODO Auto-generated method stub
     Optional<Assets> optionalAssets = assetsRepository.findById(assetImageDTO.getId());
     Assets asset = optionalAssets.orElseThrow(() -> new Exception("No Such Asset"));
-    asset.setImage(assetImageDTO.getImage());
+    String previousImage = asset.getImage();
+    String image = assetImageDTO.getImage();
+    if (image == null || image.isBlank()) {
+      asset.setImage(image);
+    } else if (image.startsWith("https://") || image.startsWith("http://")) {
+      asset.setImage(image);
+    } else {
+      String contentType = "image/jpeg";
+      String encodedImage = image;
+      if (image.startsWith("data:")) {
+        int comma = image.indexOf(',');
+        if (comma < 0 || !image.substring(0, comma).matches("data:image/[A-Za-z0-9.+-]+;base64")) {
+          throw new IllegalArgumentException("Image must be a base64-encoded image");
+        }
+        contentType = image.substring(5, image.indexOf(';'));
+        encodedImage = image.substring(comma + 1);
+      }
+
+      byte[] imageBytes = Base64.getDecoder().decode(encodedImage);
+      String extension = contentType.substring(contentType.indexOf('/') + 1);
+      if ("jpeg".equals(extension)) {
+        extension = "jpg";
+      }
+      String key =
+          s3StorageService.newKey(
+              "asset-images/" + asset.getId(),
+              UUID.randomUUID() + "." + extension.replaceAll("[^A-Za-z0-9]", ""));
+      String imageUrl = s3StorageService.upload(key, imageBytes, contentType);
+      asset.setImage(imageUrl);
+    }
 
     assetsRepository.save(asset);
+    String previousImageKey = s3StorageService.keyFromPublicUrl(previousImage);
+    if (previousImageKey != null && !previousImage.equals(asset.getImage())) {
+      s3StorageService.delete(previousImageKey);
+    }
   }
 
   @Override
@@ -271,6 +305,10 @@ public class AssetsServiceImpl implements AssetsService {
     // TODO Auto-generated method stub
     Optional<Assets> optionalAssets = assetsRepository.findById(id);
     Assets asset = optionalAssets.orElseThrow(() -> new Exception("No Such Asset"));
+    String imageKey = s3StorageService.keyFromPublicUrl(asset.getImage());
+    if (imageKey != null) {
+      s3StorageService.delete(imageKey);
+    }
     asset.setImage("");
     assetsRepository.save(asset);
   }
@@ -717,19 +755,18 @@ public class AssetsServiceImpl implements AssetsService {
 
   @Override
   public AssetFile addAssetFile(MultipartFile file, String assetId,String username) throws IOException {
-    // TODO Auto-generated method stub
-    String fileName = StringUtils.cleanPath(file.getOriginalFilename());
+    String fileName = StringUtils.cleanPath(file.getOriginalFilename() == null ? "upload" : file.getOriginalFilename());
     AssetFile assetFile = new AssetFile();
     assetFile.setAssetId(assetId);
-    assetFile.setFile(file.getBytes());
     assetFile.setFileName(fileName);
+    assetFile.setContentType(
+        file.getContentType() == null ? "application/octet-stream" : file.getContentType());
+    assetFile.setS3Key(s3StorageService.newKey("asset-files/" + assetId, fileName));
+    s3StorageService.upload(assetFile.getS3Key(), file.getBytes(), assetFile.getContentType());
     assetFile.setUploadedBy(username);
     assetFile.setUploadDateTime(LocalDateTime.now());
 
     return assetFileRepository.save(assetFile);
-    //		AssetFile assetFile=modelMapper.map(assetFileDTO, AssetFile.class);
-    //		assetFileRepository.save(assetFile);
-
   }
 
   @Override
@@ -745,7 +782,7 @@ public class AssetsServiceImpl implements AssetsService {
           .forEach(
               (x) -> {
                 AssetFileDTO assetFileDTO = modelMapper.map(x, AssetFileDTO.class);
-
+                assetFileDTO.setFile(getFileContent(x));
                 assetFileDTOList.add(assetFileDTO);
               });
 
@@ -774,13 +811,26 @@ public class AssetsServiceImpl implements AssetsService {
     // TODO Auto-generated method stub
     Optional<AssetFile> assetFile = assetFileRepository.findById(id);
     AssetFileDTO assetFileDTO = modelMapper.map(assetFile.get(), AssetFileDTO.class);
+    assetFileDTO.setFile(getFileContent(assetFile.get()));
     return assetFileDTO;
   }
 
   @Override
   public void deleteFile(String id) {
-    // TODO Auto-generated method stub
-    assetFileRepository.deleteById(id);
+    assetFileRepository.findById(id).ifPresent(
+        assetFile -> {
+          if (assetFile.getS3Key() != null) {
+            s3StorageService.delete(assetFile.getS3Key());
+          }
+          assetFileRepository.delete(assetFile);
+        });
+  }
+
+  private byte[] getFileContent(AssetFile assetFile) {
+    if (assetFile.getS3Key() != null) {
+      return s3StorageService.download(assetFile.getS3Key());
+    }
+    return assetFile.getFile();
   }
 
   @Override
