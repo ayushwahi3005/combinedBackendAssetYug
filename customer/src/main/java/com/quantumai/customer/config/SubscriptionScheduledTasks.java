@@ -12,7 +12,6 @@ import com.quantumai.customer.service.EmailService;
 import com.quantumai.customer.service.NotificationService;
 import com.quantumai.customer.service.PurgeService;
 import com.quantumai.customer.service.SubscriptionService;
-import com.quantumai.customer.entity.StatusEnum;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -108,7 +107,7 @@ public class SubscriptionScheduledTasks {
                         && subscription.getPerson() != null)
                 .forEach(subscription -> {
                     long activeUserCount = usersRepository.countByCompanyIdAndStatus(
-                            subscription.getCompanyId(), StatusEnum.active);
+                            subscription.getCompanyId(), com.quantumai.customer.entity.StatusEnum.active);
 
                     if (activeUserCount <= subscription.getPerson()) {
                         return;
