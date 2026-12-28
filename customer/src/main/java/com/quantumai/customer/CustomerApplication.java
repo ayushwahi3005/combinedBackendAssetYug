@@ -42,6 +42,7 @@ public class CustomerApplication {
   private static InputStream firebaseCredentials() throws IOException {
     String json = System.getenv("FIREBASE_SERVICE_ACCOUNT");
     if (json != null && !json.isBlank()) {
+        log.info("FIREBASE_SERVICE_ACCOUNT found...");
       return new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8));
     }
      log.warn("FIREBASE_SERVICE_ACCOUNT not found. Loading upkeep.json from classpath.");
