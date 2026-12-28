@@ -12,12 +12,14 @@ import com.quantumai.customer.service.EmailService;
 import com.quantumai.customer.service.NotificationService;
 import com.quantumai.customer.service.PurgeService;
 import com.quantumai.customer.service.SubscriptionService;
+import com.quantumai.customer.entity.StatusEnum;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -107,7 +109,7 @@ public class SubscriptionScheduledTasks {
                         && subscription.getPerson() != null)
                 .forEach(subscription -> {
                     long activeUserCount = usersRepository.countByCompanyIdAndStatus(
-                            subscription.getCompanyId(), com.quantumai.customer.entity.StatusEnum.active);
+                            subscription.getCompanyId(), StatusEnum.active);
 
                     if (activeUserCount <= subscription.getPerson()) {
                         return;
