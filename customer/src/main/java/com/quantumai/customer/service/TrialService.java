@@ -91,6 +91,21 @@ public class TrialService {
         return false;
     }
 
+    public boolean isTrialActiveForCompany(Long companyId) {
+        return trialStatusRepository.findByCompanyId(companyId)
+                .filter(trial -> isWithinActiveTrialPeriod(trial, LocalDateTime.now()))
+                .isPresent();
+    }
+
+    static boolean isWithinActiveTrialPeriod(TrialStatus trial, LocalDateTime now) {
+        return trial.isTrialActive()
+                && !trial.isTrialExpired()
+                && trial.getTrialStartDate() != null
+                && !now.isBefore(trial.getTrialStartDate())
+                && trial.getTrialEndDate() != null
+                && now.isBefore(trial.getTrialEndDate());
+    }
+
     /**
      * Check if customer's trial has expired
      */

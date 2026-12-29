@@ -10,6 +10,7 @@ import com.quantumai.customer.repository.CompanyInformationRepository;
 import com.quantumai.customer.repository.SubscriptionRepository;
 import com.quantumai.customer.repository.UsersRepository;
 import com.quantumai.customer.service.SubscriptionService;
+import com.quantumai.customer.service.TrialService;
 import com.quantumai.customer.exception.PaymentActionRequiredException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -45,6 +46,7 @@ public class SubscriptionAPI {
 
   @Autowired private SubscriptionRepository subscriptionRepository;
   @Autowired private UsersRepository usersRepository;
+  @Autowired private TrialService trialService;
 
   @Operation(summary = "Add Subscription", description = "Endpoint to add subscription")
   @PostMapping("/add")
@@ -138,6 +140,9 @@ public class SubscriptionAPI {
             @PathVariable Long companyId)
             throws Exception {
       log.info("Subscription-valid is calling");
+        if (trialService.isTrialActiveForCompany(companyId)) {
+            return true;
+        }
         Optional<Subscription> subscription=subscriptionRepository.findByCompanyIdAndStatus(companyId,SubscriptionEnum.ACTIVE);
         long activeUserCount = usersRepository.countByCompanyIdAndStatus(companyId, StatusEnum.active);
         return subscription
