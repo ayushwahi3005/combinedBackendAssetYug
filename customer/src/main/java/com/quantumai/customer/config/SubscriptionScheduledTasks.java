@@ -46,8 +46,8 @@ public class SubscriptionScheduledTasks {
     @Value("${purge.expiry.days}")
     private int purgeExpiryDays;
 
-    // @Scheduled(cron = "0 0 0 * * ?")
-@Scheduled(cron = "0 * * * * ?")
+    @Scheduled(cron = "0 0 0 * * ?")
+// @Scheduled(cron = "0 * * * * ?")
     public void updateAllSubscriptionExpiry() {
         log.info("updateAllSubscriptionExpiryTriggered->{}", LocalDateTime.now());
         subscriptionService.isExpired();
