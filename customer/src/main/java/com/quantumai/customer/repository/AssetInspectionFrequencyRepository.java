@@ -9,6 +9,8 @@ public interface AssetInspectionFrequencyRepository
 
   List<AssetInspectionFrequency> findByAssetId(String assetId);
 
+  List<AssetInspectionFrequency> findByCompanyId(Long companyId);
+
   List<AssetInspectionFrequency> findByAssetIdAndInspectionTemplateId(
       String assetId, String inspectionTemplateId);
 

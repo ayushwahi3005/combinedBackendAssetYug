@@ -5,6 +5,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 
 
 
+import com.quantumai.customer.dto.InspectionAnalyticsDTO;
 import com.quantumai.customer.dto.InspectionCompletedCountPerDayDTO;
 import com.quantumai.customer.dto.InspectionDetailFilterDTO;
 import com.quantumai.customer.dto.InspectionPerformerGroupDTO;
@@ -16,6 +17,7 @@ import com.quantumai.customer.entity.CompanyCustomerExtraFieldName;
 import com.quantumai.customer.entity.CompanyCustomerExtraFields;
 import com.quantumai.customer.entity.enums.InspectionInstanceStatus;
 import com.quantumai.customer.service.AssetInspectionService;
+import com.quantumai.customer.service.InspectionAnalyticsService;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
@@ -47,6 +49,9 @@ public class AssetInspectionAPI {
 
         @Autowired
         private AssetInspectionService assetInspectionService;
+
+        @Autowired
+        private InspectionAnalyticsService inspectionAnalyticsService;
 
         @Operation(summary = "User Inspection Analytics", description = "Endpoint to user inspection analytics")
         @GetMapping("/user-inspection-analytics/{companyId}")
@@ -149,6 +154,26 @@ public class AssetInspectionAPI {
                 @PathVariable Long companyId,
                 @RequestBody InspectionDetailFilterDTO filter) {
                 return assetInspectionService.getDetailedInspections(companyId, filter);
+        }
+
+        @Operation(summary = "Inspection Analytics Dashboard", description = "KPI, charts, and summary tables based on inspection frequency setups")
+        @PostMapping("/analytics-dashboard/{companyId}")
+        @PreAuthorize("@appSecurity.canView(authentication, #companyId, 'inspections')")
+        public InspectionAnalyticsDTO.Dashboard getInspectionAnalyticsDashboard(
+                @PathVariable Long companyId,
+                @RequestBody(required = false) InspectionAnalyticsDTO.Filters filters) {
+                return inspectionAnalyticsService.getDashboard(
+                        companyId, filters == null ? new InspectionAnalyticsDTO.Filters() : filters);
+        }
+
+        @Operation(summary = "Inspection Analytics Assets", description = "Paged assets with inspection due status from frequency setups")
+        @PostMapping("/analytics-assets/{companyId}")
+        @PreAuthorize("@appSecurity.canView(authentication, #companyId, 'inspections')")
+        public InspectionAnalyticsDTO.PagedAssets getInspectionAnalyticsAssets(
+                @PathVariable Long companyId,
+                @RequestBody(required = false) InspectionAnalyticsDTO.AssetQuery query) {
+                return inspectionAnalyticsService.getAssets(
+                        companyId, query == null ? new InspectionAnalyticsDTO.AssetQuery() : query);
         }
 
 }

@@ -12,6 +12,7 @@ import com.quantumai.customer.entity.*;
 import com.quantumai.customer.repository.CustomerStripeDetailsRepository;
 import com.quantumai.customer.repository.PaymentRepository;
 import com.quantumai.customer.repository.SubscriptionRepository;
+import com.quantumai.customer.service.PaymentService;
 import com.quantumai.customer.repository.StripeWebhookEventRepository;
 import com.quantumai.customer.service.UserActivationService;
 import com.quantumai.customer.service.PaymentService;

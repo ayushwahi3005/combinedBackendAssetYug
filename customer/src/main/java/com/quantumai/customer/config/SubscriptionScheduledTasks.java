@@ -1,10 +1,7 @@
 package com.quantumai.customer.config;
 
-import com.quantumai.customer.entity.Notification;
-import com.quantumai.customer.entity.NotificationType;
-import com.quantumai.customer.entity.Subscription;
-import com.quantumai.customer.entity.SubscriptionEnum;
-import com.quantumai.customer.entity.Users;
+import com.quantumai.customer.entity.*;
+import com.quantumai.customer.repository.CompanyInformationRepository;
 import com.quantumai.customer.repository.SubscriptionRepository;
 import com.quantumai.customer.repository.TrialStatusRepository;
 import com.quantumai.customer.repository.UsersRepository;
@@ -21,7 +18,10 @@ import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.chrono.ChronoLocalDate;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -41,11 +41,13 @@ public class SubscriptionScheduledTasks {
     private final PurgeService purgeService;
     private final TrialStatusRepository trialStatusRepository;
     private final EmailService emailService;
+    private final CompanyInformationRepository companyInformationRepository;
 
     @Value("${purge.expiry.days}")
     private int purgeExpiryDays;
 
     @Scheduled(cron = "0 0 0 * * ?")
+//@Scheduled(cron = "0 * * * * ?")
     public void updateAllSubscriptionExpiry() {
         log.info("updateAllSubscriptionExpiryTriggered->{}", LocalDateTime.now());
         subscriptionService.isExpired();
@@ -63,10 +65,59 @@ public class SubscriptionScheduledTasks {
 
         log.info("Purge Service Called");
         purgeService.purgeOldData();
+        checkForInactiveUserForNextSubscription();
         expirySendNotification();
         notifyUpcomingSubscriptionUserReduction();
     }
-
+    private void checkForInactiveUserForNextSubscription(){
+//        List<Long> companyIds=companyInformationRepository.findAll().stream().map(CompanyInformation::getId).toList();
+        List<Subscription> upcomingSubscriptionList = subscriptionRepository.findByStatus(SubscriptionEnum.UPCOMING);
+        List<Long> companyIds = upcomingSubscriptionList.stream().map(Subscription::getCompanyId).toList();
+        List<Subscription> activeSubscriptionList = subscriptionRepository.findByCompanyIdInAndStatus(companyIds,SubscriptionEnum.ACTIVE);
+        Map<Long,Long> companyIdToActiveUserCountMap = new HashMap<>();
+        activeSubscriptionList.forEach((data) -> {
+            long activeUserCount = usersRepository.countByCompanyIdAndStatus(data.getCompanyId(), com.quantumai.customer.entity.StatusEnum.active);
+            companyIdToActiveUserCountMap.put(data.getCompanyId(),activeUserCount);
+        });
+        upcomingSubscriptionList.forEach((data) -> {
+            long activeUserCount = companyIdToActiveUserCountMap.getOrDefault(data.getCompanyId(), 1L);
+            long userCount = activeUserCount - data.getPerson();
+            if (activeUserCount > data.getPerson()&&data.getSubscriptionDate().isBefore(ChronoLocalDate.from(LocalDateTime.now().plusDays(7)))&&data.getSubscriptionDate().isAfter(ChronoLocalDate.from(LocalDateTime.now()))) {
+                log.info("Notification Sent For Inactivate user or upgrade subscription to avoid account lock for company Id {}", data.getCompanyId());
+                Notification notification = new Notification("", "ALERT!!",
+                        "Alert!! Your account has " + userCount
+                                + " extra active user(s) beyond the limit of your upcoming subscription plan. "
+                                + "Please inactivate the extra active users or upgrade your subscription to avoid account lock and ensure uninterrupted access to AssetYug.",
+                        NotificationType.COMPANY, "", data.getCompanyId(), LocalDateTime.now(), null);
+                notificationService.sendNotificationToAdmin(data.getCompanyId(), notification);
+                emailToAdminForInactivateUserForNextSubscription(data.getCompanyId(),activeUserCount-data.getPerson());
+            }
+        });
+    }
+    private void emailToAdminForInactivateUserForNextSubscription(Long companyId,Long userCount) {
+        List<Users> userList = usersRepository.findByCompanyId(companyId);
+        userList = userList.stream().filter((user) -> user.getRole().getName().equals("ADMIN")).toList();
+        userList.forEach((user) -> emailService.sendEmail(
+                user.getEmail(),
+                "AssetYug - Action Required: Deactivate Inactive Users",
+                 "Your account currently has " + userCount
+                        + " extra active user(s) beyond the allowed limit for your upcoming subscription plan. Please review the users associated with your AssetYug account and deactivate any users who are no longer active or do not require access.\n"
+                        + "\n"
+                        + "Please ensure that the number of active users is within the limit allowed by your upcoming subscription plan. If your account does not meet the subscription requirements, you may be unable to access or use the application until the necessary changes are made.\n"
+                        + "\n"
+                        + "Required Action:\n"
+                        + "1. Review the users registered under your account.\n"
+                        + "2. Deactivate users who no longer require access.\n"
+                        + "3. Ensure your account complies with your upcoming subscription's user limit.\n"
+                        + "\n"
+                        + "Please complete these changes as soon as possible to avoid any interruption to your AssetYug services.\n"
+                        + "\n"
+                        + "If you have any questions or need assistance, please feel free to contact our support team.\n"
+                        + "\n"
+                        + "Thank you for choosing AssetYug.\n",
+                user.getFirstName()
+        ));
+    }
     private void expirySendNotification() {
         log.info("Notification Sent For Inactivate user or upgrade subscription to avoid account lock for company Id ");
         trialStatusRepository.findByTrialEndDateBetween(LocalDateTime.now().minusDays(purgeExpiryDays), LocalDateTime.now())
