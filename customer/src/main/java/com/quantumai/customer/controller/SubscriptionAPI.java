@@ -10,6 +10,12 @@ import com.quantumai.customer.repository.CompanyInformationRepository;
 import com.quantumai.customer.repository.SubscriptionRepository;
 import com.quantumai.customer.repository.UsersRepository;
 import com.quantumai.customer.service.SubscriptionService;
+import com.quantumai.customer.service.TrialService;
+import com.quantumai.customer.exception.PaymentActionRequiredException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import java.util.Map;
+import java.util.HashMap;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -40,6 +46,7 @@ public class SubscriptionAPI {
 
   @Autowired private SubscriptionRepository subscriptionRepository;
   @Autowired private UsersRepository usersRepository;
+  @Autowired private TrialService trialService;
 
   @Operation(summary = "Add Subscription", description = "Endpoint to add subscription")
   @PostMapping("/add")
@@ -98,34 +105,51 @@ public class SubscriptionAPI {
 
   }
 
-  @Operation(summary = "Start Upcoming Subscription", description = "Endpoint to start upcoming subscription")
+  @Operation(summary = "Start Upcoming Subscription", description = "Start an upcoming plan or seat change immediately")
   @GetMapping("/startUpcomingSubscription/{companyId}/{email}")
-  public void startUpcomingSubscription(
-      @PathVariable Long companyId, @PathVariable String email)
-      throws Exception {
+  public ResponseEntity<Map<String, String>> startUpcomingSubscription(
+      @PathVariable Long companyId, @PathVariable String email) throws Exception {
 
-     System.out.println("-------startUpcoming---->"+subscriptionService.getCurrentSubscription(companyId).getSubscriptionDate());
+    Optional<CompanyInformation> companyInformation = companyInformationRepository.findById(companyId);
+    if (companyInformation.isEmpty()) {
+      return ResponseEntity.status(HttpStatus.NOT_FOUND)
+          .body(Map.of("status", "ERROR", "message", "Company was not found."));
+    }
 
-    // System.out.println("----------->"+subscriptionService.getCurrentSubscription(companyId).getExpiryDate());
-    Optional<CompanyInformation> companyInformation=companyInformationRepository.findById(companyId);
-    companyInformation.ifPresent((data)->{
-        try {
-            subscriptionService.startUpcomingSubscription(companyId, data.getCompanyName(), email);
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
-    });
-
+    try {
+      subscriptionService.startUpcomingSubscription(
+          companyId, companyInformation.get().getCompanyName(), email);
+      return ResponseEntity.ok(
+          Map.of("status", "SUCCESS", "message", "Subscription change applied."));
+    } catch (PaymentActionRequiredException e) {
+      Map<String, String> response = new HashMap<>();
+      response.put("status", "REQUIRES_ACTION");
+      response.put("message", e.getMessage());
+      response.put("clientSecret", e.getClientSecret());
+      response.put("paymentIntentId", e.getPaymentIntentId());
+      return ResponseEntity.status(HttpStatus.ACCEPTED).body(response);
+    } catch (Exception e) {
+      return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+          .body(Map.of("status", "ERROR", "message", e.getMessage()));
+    }
   }
+
     @Operation(summary = "Is Subscription Valid", description = "Endpoint to is subscription valid")
     @GetMapping("/subscription-valid/{companyId}")
     public boolean isSubscriptionValid(
             @PathVariable Long companyId)
             throws Exception {
       log.info("Subscription-valid is calling");
+        if (trialService.isTrialActiveForCompany(companyId)) {
+            return true;
+        }
         Optional<Subscription> subscription=subscriptionRepository.findByCompanyIdAndStatus(companyId,SubscriptionEnum.ACTIVE);
         long activeUserCount = usersRepository.countByCompanyIdAndStatus(companyId, StatusEnum.active);
-        return subscription.map(value -> value.getPerson() >= activeUserCount).orElse(true);
+        return subscription
+                .filter(value -> value.getExpiryDate() != null
+                        && !value.getExpiryDate().isBefore(java.time.LocalDate.now()))
+                .map(value -> value.getPerson() != null && value.getPerson() >= activeUserCount)
+                .orElse(false);
 
     }
 }

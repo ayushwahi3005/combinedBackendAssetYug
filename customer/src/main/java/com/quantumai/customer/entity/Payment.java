@@ -49,6 +49,15 @@ public class Payment {
   private String chargeId;
   private String invoiceId;
 
+  /** Stripe subscription associated with the payment, when applicable. */
+  private String stripeSubscriptionId;
+
+  /** Upcoming subscription record to activate after an immediate change payment succeeds. */
+  private String targetSubscriptionId;
+
+  /** Prevents a repeated webhook from applying the same subscription change twice. */
+  private Boolean subscriptionChangeApplied;
+
   private String createdBy;
   private String lastUpdatedBy;
 }

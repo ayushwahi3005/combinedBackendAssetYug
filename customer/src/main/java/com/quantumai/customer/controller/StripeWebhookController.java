@@ -13,7 +13,9 @@ import com.quantumai.customer.repository.CustomerStripeDetailsRepository;
 import com.quantumai.customer.repository.PaymentRepository;
 import com.quantumai.customer.repository.SubscriptionRepository;
 import com.quantumai.customer.service.PaymentService;
+import com.quantumai.customer.repository.StripeWebhookEventRepository;
 import com.quantumai.customer.service.UserActivationService;
+import com.quantumai.customer.service.PaymentService;
 import com.stripe.exception.SignatureVerificationException;
 import com.stripe.model.Event;
 import com.stripe.model.Invoice;
@@ -55,6 +57,8 @@ public class StripeWebhookController {
 
     @Autowired private PaymentService paymentService;
 
+    @Autowired private StripeWebhookEventRepository stripeWebhookEventRepository;
+
     @Transactional
     @Operation(summary = "Handle Stripe Webhook", description = "Endpoint to handle stripe webhook")
     @PostMapping("/webhook")
@@ -66,232 +70,231 @@ public class StripeWebhookController {
         String payload = new String(payloadBytes, StandardCharsets.UTF_8);
 
         Event event;
-        log.info("Stripe webhook received");
         try {
             event = constructVerifiedEvent(payload, sigHeader);
         } catch (SignatureVerificationException e) {
-            log.error(
-                    "Webhook signature failed. Set stripe.webhook.endpoint (or STRIPE_WEBHOOK_SECRET) to the "
-                            + "whsec_... printed by the active `stripe listen` command, then restart the app. {}",
-                    e.getMessage());
+            log.error("Stripe webhook signature verification failed: {}", e.getMessage());
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Invalid signature");
         }
-        log.info("EVENT------->{}", event.getType());
 
-        // Handle invoice.payment_succeeded (used for both subscription creation and renewal)
-        if ("invoice.payment_succeeded".equals(event.getType())) {
-            log.info("------------------------>Inside Payment Succeeded. New Subscription");
-            log.info("------------------------>Object {}",event.getObject());
+        if (stripeWebhookEventRepository.existsById(event.getId())) {
+            log.info("Ignoring duplicate Stripe event id={} type={}", event.getId(), event.getType());
+            return ResponseEntity.ok("Already processed");
+        }
 
-            Invoice invoice = (Invoice) event.getDataObjectDeserializer()
-                    .getObject().orElse(null);
-            log.info("Invoice data : {}",invoice);
-            if(invoice==null){
-                String dataObjectJson = event.getData().getObject().toJson();
-                invoice = Invoice.GSON.fromJson(dataObjectJson, Invoice.class);
-                log.info("Invoice data : {}",invoice);
+        log.info("Processing Stripe event id={} type={}", event.getId(), event.getType());
 
-            }
+        if ("payment_intent.succeeded".equals(event.getType())) {
+            JsonObject object =
+                    JsonParser.parseString(event.getData().getObject().toJson()).getAsJsonObject();
+            String paymentIntentId = object.get("id").getAsString();
+            Optional<Payment> paymentOptional =
+                    paymentRepository.findByPaymentIntentId(paymentIntentId);
 
-                String billingReason = invoice.getBillingReason();
-                String customerId = invoice.getCustomer();
-                String subscriptionId = invoice.getSubscription();
-                String paymentIntent=invoice.getPaymentIntent();
-                log.info("Billing Reason------->"+billingReason);
-                if ("subscription_create".equals(billingReason)) {
-                    // FIRST recurring payment for a new subscription
-                    // TODO: Update your database, activate subscription, notify user, etc.
-                    log.info("Inside Subscription Create CustomerId->: {}",customerId);
-//                    Optional<CustomerStripeDetails> optionalStripeDetail=customerStripeDetailsRepository.findByCustomerId(customerId);
-//                    log.info("optionalStripeDetail->: {}",optionalStripeDetail.isPresent());
+            if (paymentOptional.isPresent()) {
+                Payment payment = paymentOptional.get();
+                payment.setPaymentStatus(PaymentStatus.PAID);
+                paymentRepository.save(payment);
 
-                        log.info("Inside optionalStripeDetail Present");
-                        List<Subscription> subscriptionList=subscriptionRepository.findByStripeSubscriptionId(subscriptionId);
-                        Optional <Payment> optionalPayment=paymentRepository.findByPaymentIntentId(paymentIntent);
-                        Optional<Subscription> optionalSubscriptionActive=subscriptionList.stream().filter((data)->data.getStatus().equals(SubscriptionEnum.PENDING)).findFirst();
-                        optionalSubscriptionActive.ifPresent((data)->log.info("-->optionalSubscriptionActive data: {}",data.toString()));
-
-                        if(optionalSubscriptionActive.isPresent()){
-                            Subscription subscription=optionalSubscriptionActive.get();
-                            Optional<Subscription> currActiveSubscription=subscriptionRepository.findByCompanyIdAndStatus(subscription.getCompanyId(),SubscriptionEnum.ACTIVE);
-                            if(currActiveSubscription.isEmpty()) {
-                                subscription.setStatus(SubscriptionEnum.ACTIVE);
-                                subscriptionRepository.save(subscription);
-                                log.info("Webhook Subscription Created And Subscription for Company {} is Changed to Active",subscription.getCompanyId());
-//                                int affectedUser=userActivationService.updateActiveUsersBySubscription(subscription.getCompanyId(),subscription.getPerson());
-//                                log.info("{} Users Status activated",affectedUser);
-                            }
-
-
-                        }
-                        if(optionalPayment.isPresent()){
-                            Payment myPayment=optionalPayment.get();
-                            myPayment.setPaymentStatus(PaymentStatus.PAID);
-
-                            paymentRepository.save(myPayment);
-                            log.info("Webhook Subscription Created And Payment for Company {} is Changed to Paid",myPayment.getCompanyId());
-                            optionalSubscriptionActive.ifPresent((data)->{
-//                                int affectedUser=userActivationService.updateActiveUsersBySubscription(data.getCompanyId(),data.getPerson());
-//                                log.info("{} Users Status activated",affectedUser);
-                            });
-
-
-
-                        }
-
-
-                } else if ("subscription_cycle".equals(billingReason)) {
-                    // RENEWAL payment for existing subscription
-                    log.info("------->Subscription Cycle New Cycle update");
-                    // TODO: Update your database, extend subscription, notify user, etc.
-                        /// ////////////
-                        //Since it is subscription cycle no explicit payment is being added
-                        /// ////////////
-
-//                        if(optionalSubscription.isPresent()){
-//                            Subscription subscription=optionalSubscription.get();
-//                            subscription.setStatus(SubscriptionEnum.ACTIVE);
-//                            log.info("Webhook Subscription Billing Updated And Subscription for Company {} is Changed to Active",subscription.getCompanyId());
-//                            subscriptionRepository.save(subscription);
-//                        }
-                        List<Subscription> subscriptionlist=subscriptionRepository.findByStripeSubscriptionId(subscriptionId);
-                        Optional <Payment> optionalPayment=paymentRepository.findByPaymentIntentId(paymentIntent);
-                        Optional<Subscription> activeSubscription=subscriptionlist.stream().filter((data)->data.getStatus().equals(SubscriptionEnum.ACTIVE)).findFirst();
-                        Optional<Subscription> upcomingSubscription=subscriptionlist.stream().filter((data)->data.getStatus().equals(SubscriptionEnum.UPCOMING)).findFirst();
-
-                    if(upcomingSubscription.isPresent()){
-                            log.info("Subscription Found in Cycle Update");
-                            Subscription upcomSubscription=upcomingSubscription.get();
-                        upcomSubscription.setStatus(SubscriptionEnum.ACTIVE);
-
-                            subscriptionRepository.save(upcomSubscription);
-
-
-                        Subscription currSubscription=activeSubscription.get();
-                        currSubscription.setStatus(SubscriptionEnum.EXPIRED);
-
-                        subscriptionRepository.save(currSubscription);
-
-
-                            log.info("Webhook Subscription With Upcoming Billing Changed And Subscription for Company {} is Changed to Active",currSubscription.getCompanyId());
-//                        int affectedUser=userActivationService.updateActiveUsersBySubscription(upcomSubscription.getCompanyId(),upcomSubscription.getPerson());
-//                        log.info("{} Users Status activated",affectedUser);
-                        }
-                    else{
-                        Subscription currSubscription=activeSubscription.get();
-                        currSubscription.setStatus(SubscriptionEnum.EXPIRED);
-                        subscriptionRepository.save(currSubscription);
-                        Subscription subscription;
-                        String planName=currSubscription.getSubscriptionName();
-                        if(currSubscription.getSubscriptionName().trim().isEmpty()||currSubscription.getSubscriptionName().trim().isBlank()){
-                            planName="Growth";
-                        }
-                        if(currSubscription.getSubscriptionPlan().equals(SubscriptionPlan.MONTHLY)) {
-                            subscription = new Subscription(null, currSubscription.getCompanyId(), SubscriptionEnum.ACTIVE, currSubscription.getPlan(), currSubscription.getPerson(), LocalDate.now(), LocalDate.now().plusMonths(1),currSubscription.getSubscriptionPlan(),currSubscription.getAmount(),currSubscription.getStripeSubscriptionId(),currSubscription.getStripeCustomerId(),planName);
-                        }
-                        else{
-                            subscription = new Subscription(null, currSubscription.getCompanyId(), SubscriptionEnum.ACTIVE, currSubscription.getPlan(), currSubscription.getPerson(), LocalDate.now(), LocalDate.now().plusYears(1),currSubscription.getSubscriptionPlan(),currSubscription.getAmount(),currSubscription.getStripeSubscriptionId(),currSubscription.getStripeCustomerId(),planName);
-
-                        }
-                        log.info("New Subscription Details : {}",subscription);
-                        subscriptionRepository.save(subscription);
-                        log.info("Webhook Subscription With Upcoming Billing Same And Subscription for Company {} is Changed to Active",currSubscription.getCompanyId());
-//                        int affectedUser=userActivationService.updateActiveUsersBySubscription(subscription.getCompanyId(),subscription.getPerson());
-//                        log.info("{} Users Status activated",affectedUser);
-
-
-                    }
-                        if(optionalPayment.isPresent()){
-                            Payment myPayment=optionalPayment.get();
-                            myPayment.setPaymentStatus(PaymentStatus.PAID);
-
-                            paymentRepository.save(myPayment);
-                            log.info("Webhook Subscription Created And Payment for Company {} is Changed to Paid",myPayment.getCompanyId());
-
-                        }
-
+                if ("Immediate subscription change".equals(payment.getDescription())) {
+                    paymentService.completeImmediateSubscriptionChange(payment);
                 } else {
-                    // Handle other invoice payment success logic (optional)
+                    activatePendingSubscriptionForPayment(payment);
                 }
-
-        }
-        else if("payment_intent.succeeded".equals(event.getType())){
-            log.info("------------------------>Object11 {}",event.getData());
-            log.info("------------------------>Object22 {}",event.getData().getObject().toJson());
-            JsonObject obj = JsonParser.parseString(event.getData().getObject().toJson()).getAsJsonObject();
-            String paymentIntentId = obj.get("id").getAsString();
-            log.info("------------------------>pyamentId {}",paymentIntentId);
-
-
-//                String paymentIntentId = event.getId(); // <-- This is your paymentIntentId
-                log.info("PaymentIntent ID: {}", paymentIntentId);
-
-                Optional<Payment> payment=paymentRepository.findByPaymentIntentId(paymentIntentId);
-                payment.ifPresent((data)->{
-                    data.setPaymentStatus(PaymentStatus.PAID);
-                    paymentRepository.save(data);
-
-                    Optional<Subscription> upcomingSubscription =
-                        subscriptionRepository.findByCompanyIdAndStatus(
-                            data.getCompanyId(), SubscriptionEnum.UPCOMING);
-                    if (upcomingSubscription.isPresent()) {
-                        paymentService.activateUpcomingSubscriptionOnPaymentSuccess(
-                            data.getCompanyId());
-                        return;
-                    }
-
-                    Optional<Subscription> currSubscription =
-                        subscriptionRepository.findByCompanyIdAndStatus(
-                            data.getCompanyId(), SubscriptionEnum.ACTIVE);
-                    Optional<Subscription> pendingSubscription =
-                        subscriptionRepository.findByCompanyIdAndStatus(
-                            data.getCompanyId(), SubscriptionEnum.PENDING);
-                    pendingSubscription.ifPresent(subsc -> {
-                      currSubscription.ifPresent(curr -> {
-                        subsc.setSubscriptionDate(curr.getSubscriptionDate());
-                        subsc.setExpiryDate(curr.getExpiryDate());
-                        if (curr.getStripeSubscriptionId() != null) {
-                          subsc.setStripeSubscriptionId(curr.getStripeSubscriptionId());
-                        }
-                        subscriptionRepository.delete(curr);
-                      });
-                      subsc.setStatus(SubscriptionEnum.ACTIVE);
-                      subscriptionRepository.save(subsc);
-                    });
-                });
-
-
-        }
-        // Handle invoice.payment_failed
-        else if ("invoice.payment_failed".equals(event.getType())) {
-            Invoice invoice = (Invoice) event.getDataObjectDeserializer()
-                    .getObject().orElse(null);
-            if (invoice != null) {
-                String customerId = invoice.getCustomer();
-                String subscriptionId = invoice.getSubscription();
-                // TODO: Mark subscription as past_due, notify customer, retry logic, etc.
-                Optional<CustomerStripeDetails> optionalStripeDetail=customerStripeDetailsRepository.findByCustomerId(customerId);
-                if(optionalStripeDetail.isPresent()){
-                    Optional<Subscription> optionalSubscription=subscriptionRepository.findByCompanyIdAndStatus(optionalStripeDetail.get().getCompanyId(), SubscriptionEnum.PENDING);
-                    List<Payment> paymentList=paymentRepository.findByCompanyIdAndPaymentStatusOrderByTransactionDateDesc(optionalStripeDetail.get().getCompanyId(), PaymentStatus.PENDING);
-                    if(optionalSubscription.isPresent()){
-                        Subscription subscription=optionalSubscription.get();
-                        subscription.setStatus(SubscriptionEnum.EXPIRED);
-                        log.info("Webhook Subscription Failed And Subscription for Company {} is Changed to EXPIRED",subscription.getCompanyId());
-                        subscriptionRepository.save(subscription);
-                    }
-                    if(!paymentList.isEmpty()){
-                        Payment myPayment=paymentList.get(0);
-                        myPayment.setPaymentStatus(PaymentStatus.FAILED);
-
-                        paymentRepository.save(myPayment);
-                        log.info("Webhook Subscription Failed And Payment for Company {} is Changed to FAILED",myPayment.getCompanyId());
-                    }
-                }
+            } else {
+                log.error("No Payment row found for successful PaymentIntent {}", paymentIntentId);
             }
+        } else if ("payment_intent.payment_failed".equals(event.getType())) {
+            JsonObject object =
+                    JsonParser.parseString(event.getData().getObject().toJson()).getAsJsonObject();
+            String paymentIntentId = object.get("id").getAsString();
+            paymentRepository.findByPaymentIntentId(paymentIntentId).ifPresent(payment -> {
+                payment.setPaymentStatus(PaymentStatus.FAILED);
+                paymentRepository.save(payment);
+                if (payment.getStripeSubscriptionId() != null) {
+                    subscriptionRepository.findByStripeSubscriptionId(payment.getStripeSubscriptionId()).stream()
+                            .filter(subscription -> subscription.getStatus() == SubscriptionEnum.PENDING)
+                            .findFirst()
+                            .ifPresent(subscription -> {
+                                subscription.setStatus(SubscriptionEnum.FAILED);
+                                subscriptionRepository.save(subscription);
+                            });
+                }
+            });
+            log.warn("Stripe PaymentIntent failed: {}", paymentIntentId);
+        } else if ("invoice.payment_succeeded".equals(event.getType())) {
+            Invoice invoice = deserializeInvoice(event);
+            if (invoice == null) {
+                log.error("Could not deserialize invoice.payment_succeeded event {}", event.getId());
+                return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Invoice could not be read");
+            }
+
+            String subscriptionId = invoice.getSubscription();
+            String paymentIntentId = invoice.getPaymentIntent();
+
+            if (paymentIntentId != null) {
+                paymentRepository.findByPaymentIntentId(paymentIntentId).ifPresent(payment -> {
+                    payment.setPaymentStatus(PaymentStatus.PAID);
+                    paymentRepository.save(payment);
+                    if ("Immediate subscription change".equals(payment.getDescription())) {
+                        paymentService.completeImmediateSubscriptionChange(payment);
+                    }
+                });
+            }
+
+            if ("subscription_create".equals(invoice.getBillingReason())) {
+                activatePendingSubscription(subscriptionId);
+            } else if ("subscription_cycle".equals(invoice.getBillingReason())) {
+                applySubscriptionRenewal(subscriptionId);
+            } else {
+                log.info("Ignoring invoice success with billing reason={}", invoice.getBillingReason());
+            }
+        } else if ("invoice.payment_failed".equals(event.getType())) {
+            Invoice invoice = deserializeInvoice(event);
+            if (invoice == null) {
+                log.error("Could not deserialize invoice.payment_failed event {}", event.getId());
+                return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Invoice could not be read");
+            }
+
+            String subscriptionId = invoice.getSubscription();
+            String paymentIntentId = invoice.getPaymentIntent();
+
+            if (paymentIntentId != null) {
+                paymentRepository.findByPaymentIntentId(paymentIntentId).ifPresent(payment -> {
+                    payment.setPaymentStatus(PaymentStatus.FAILED);
+                    paymentRepository.save(payment);
+                });
+            }
+
+            if (subscriptionId != null) {
+                subscriptionRepository.findByStripeSubscriptionId(subscriptionId).stream()
+                        .filter(subscription -> subscription.getStatus() == SubscriptionEnum.PENDING)
+                        .findFirst()
+                        .ifPresent(subscription -> {
+                            subscription.setStatus(SubscriptionEnum.FAILED);
+                            subscriptionRepository.save(subscription);
+                        });
+            }
+            log.warn("Stripe invoice payment failed. subscriptionId={}, paymentIntentId={}",
+                    subscriptionId, paymentIntentId);
+        } else {
+            log.debug("Stripe event {} is not handled by this endpoint", event.getType());
         }
+
+        StripeWebhookEvent processed = new StripeWebhookEvent();
+        processed.setId(event.getId());
+        processed.setEventType(event.getType());
+        processed.setProcessedAt(java.time.LocalDateTime.now());
+        stripeWebhookEventRepository.save(processed);
 
         return ResponseEntity.ok("Received");
+    }
+
+    private Invoice deserializeInvoice(Event event) {
+        try {
+            Invoice invoice = event.getDataObjectDeserializer().getObject()
+                    .filter(Invoice.class::isInstance)
+                    .map(Invoice.class::cast)
+                    .orElse(null);
+            if (invoice != null) {
+                return invoice;
+            }
+            return Invoice.GSON.fromJson(event.getData().getObject().toJson(), Invoice.class);
+        } catch (Exception ex) {
+            log.error("Invoice deserialization failed for event {}: {}", event.getId(), ex.getMessage(), ex);
+            return null;
+        }
+    }
+
+    private void activatePendingSubscriptionForPayment(Payment payment) {
+        if (payment.getStripeSubscriptionId() != null) {
+            activatePendingSubscription(payment.getStripeSubscriptionId());
+            return;
+        }
+        subscriptionRepository.findByCompanyIdAndStatus(
+                payment.getCompanyId(), SubscriptionEnum.PENDING).ifPresent(pending -> {
+            Optional<Subscription> current =
+                    subscriptionRepository.findByCompanyIdAndStatus(
+                            payment.getCompanyId(), SubscriptionEnum.ACTIVE);
+            current.filter(active -> !active.getId().equals(pending.getId())).ifPresent(active -> {
+                active.setStatus(SubscriptionEnum.EXPIRED);
+                subscriptionRepository.save(active);
+            });
+            pending.setStatus(SubscriptionEnum.ACTIVE);
+            subscriptionRepository.save(pending);
+        });
+    }
+
+    private void activatePendingSubscription(String stripeSubscriptionId) {
+        if (stripeSubscriptionId == null) {
+            log.warn("Cannot activate pending subscription: Stripe subscription ID is missing");
+            return;
+        }
+        subscriptionRepository.findByStripeSubscriptionId(stripeSubscriptionId).stream()
+                .filter(subscription -> subscription.getStatus() == SubscriptionEnum.PENDING)
+                .findFirst()
+                .ifPresent(pending -> {
+                    Optional<Subscription> current =
+                            subscriptionRepository.findByCompanyIdAndStatus(
+                                    pending.getCompanyId(), SubscriptionEnum.ACTIVE);
+                    current.filter(active -> !active.getId().equals(pending.getId())).ifPresent(active -> {
+                        active.setStatus(SubscriptionEnum.EXPIRED);
+                        subscriptionRepository.save(active);
+                    });
+                    pending.setStatus(SubscriptionEnum.ACTIVE);
+                    subscriptionRepository.save(pending);
+                    log.info("Activated subscription {} for company {} after confirmed payment",
+                            pending.getId(), pending.getCompanyId());
+                });
+    }
+
+    private void applySubscriptionRenewal(String stripeSubscriptionId) {
+        if (stripeSubscriptionId == null) {
+            log.warn("Cannot apply renewal: Stripe subscription ID is missing");
+            return;
+        }
+
+        List<Subscription> matching =
+                subscriptionRepository.findByStripeSubscriptionId(stripeSubscriptionId);
+        Optional<Subscription> upcoming =
+                matching.stream().filter(s -> s.getStatus() == SubscriptionEnum.UPCOMING).findFirst();
+
+        if (upcoming.isPresent()) {
+            Subscription next = upcoming.get();
+            Optional<Subscription> current =
+                    subscriptionRepository.findByCompanyIdAndStatus(
+                            next.getCompanyId(), SubscriptionEnum.ACTIVE);
+            current.filter(active -> !active.getId().equals(next.getId())).ifPresent(active -> {
+                active.setStatus(SubscriptionEnum.EXPIRED);
+                subscriptionRepository.save(active);
+            });
+            next.setStatus(SubscriptionEnum.ACTIVE);
+            subscriptionRepository.save(next);
+            log.info("Applied upcoming subscription {} for company {} at renewal",
+                    next.getId(), next.getCompanyId());
+            return;
+        }
+
+        Optional<Subscription> active =
+                matching.stream().filter(s -> s.getStatus() == SubscriptionEnum.ACTIVE).findFirst();
+        if (active.isEmpty()) {
+            log.warn("No active/upcoming local subscription found for Stripe subscription {}", stripeSubscriptionId);
+            return;
+        }
+
+        // Update the active record in place; duplicate Stripe event delivery is
+        // separately prevented by the processed-event collection.
+        Subscription current = active.get();
+        if (current.getExpiryDate() != null) {
+            current.setSubscriptionDate(current.getExpiryDate());
+            current.setExpiryDate(
+                    current.getSubscriptionPlan() == SubscriptionPlan.ANNUAL
+                            ? current.getExpiryDate().plusYears(1)
+                            : current.getExpiryDate().plusMonths(1));
+            subscriptionRepository.save(current);
+            log.info("Renewed subscription for company {} through {}",
+                    current.getCompanyId(), current.getExpiryDate());
+        }
     }
 
     /**

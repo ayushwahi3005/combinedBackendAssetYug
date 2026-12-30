@@ -251,9 +251,10 @@ public class SubscriptionServiceImpl implements SubscriptionService {
       throws Exception {
     Optional<Subscription> subscription =
         subscriptionRepository.findByCompanyIdAndStatus(companyId, SubscriptionEnum.UPCOMING);
-    if (subscription.isPresent()) {
-      paymentService.startUpcomingSubscriptionStripe(companyId, companyName, email);
+    if (subscription.isEmpty()) {
+      throw new Exception("No upcoming subscription change was found.");
     }
+    paymentService.startUpcomingSubscriptionStripe(companyId, companyName, email);
   }
 
   @Override

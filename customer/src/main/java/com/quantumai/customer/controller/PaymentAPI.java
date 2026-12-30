@@ -6,6 +6,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.quantumai.customer.entity.Payment;
+import com.quantumai.customer.exception.PaymentActionRequiredException;
 import com.quantumai.customer.entity.SubscriptionPlan;
 import com.quantumai.customer.service.PaymentService;
 import com.quantumai.customer.service.StripeService;
@@ -102,6 +103,13 @@ public class PaymentAPI {
       Map<String, String> response = new HashMap<>();
       response.put("message", "Subscription created successfully");
       return ResponseEntity.ok(response);
+    } catch (PaymentActionRequiredException e) {
+      Map<String, String> actionResponse = new HashMap<>();
+      actionResponse.put("status", "REQUIRES_ACTION");
+      actionResponse.put("message", e.getMessage());
+      actionResponse.put("clientSecret", e.getClientSecret());
+      actionResponse.put("paymentIntentId", e.getPaymentIntentId());
+      return ResponseEntity.status(HttpStatus.ACCEPTED).body(actionResponse);
     } catch (Exception e) {
       Map<String, String> errorResponse = new HashMap<>();
       errorResponse.put("error", e.getMessage());
