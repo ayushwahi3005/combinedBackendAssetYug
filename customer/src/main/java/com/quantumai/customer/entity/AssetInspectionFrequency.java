@@ -16,4 +16,5 @@ public class AssetInspectionFrequency {
   private Integer numberOfDays;
   private String lastInspectionDate;
   private String nextInspectionDate;
+  private StatusEnum status;
 }

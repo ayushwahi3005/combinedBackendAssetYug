@@ -12,6 +12,7 @@ import com.quantumai.customer.entity.*;
 import com.quantumai.customer.repository.CustomerStripeDetailsRepository;
 import com.quantumai.customer.repository.PaymentRepository;
 import com.quantumai.customer.repository.SubscriptionRepository;
+import com.quantumai.customer.service.PaymentService;
 import com.quantumai.customer.service.UserActivationService;
 import com.stripe.exception.SignatureVerificationException;
 import com.stripe.model.Event;
@@ -51,6 +52,8 @@ public class StripeWebhookController {
     @Autowired private PaymentRepository paymentRepository;
 
     @Autowired private UserActivationService userActivationService;
+
+    @Autowired private PaymentService paymentService;
 
     @Transactional
     @Operation(summary = "Handle Stripe Webhook", description = "Endpoint to handle stripe webhook")
@@ -227,6 +230,15 @@ public class StripeWebhookController {
                 payment.ifPresent((data)->{
                     data.setPaymentStatus(PaymentStatus.PAID);
                     paymentRepository.save(data);
+
+                    Optional<Subscription> upcomingSubscription =
+                        subscriptionRepository.findByCompanyIdAndStatus(
+                            data.getCompanyId(), SubscriptionEnum.UPCOMING);
+                    if (upcomingSubscription.isPresent()) {
+                        paymentService.activateUpcomingSubscriptionOnPaymentSuccess(
+                            data.getCompanyId());
+                        return;
+                    }
 
                     Optional<Subscription> currSubscription =
                         subscriptionRepository.findByCompanyIdAndStatus(

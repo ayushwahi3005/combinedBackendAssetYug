@@ -24,7 +24,7 @@ public interface SubscriptionRepository extends MongoRepository<Subscription, St
 
 
   Optional<Subscription> findByCompanyIdAndStatus(Long companyId, SubscriptionEnum status);
-    
+  List<Subscription> findByCompanyIdInAndStatus(List<Long> companyIds, SubscriptionEnum status);
   /**
    * Retrieves subscription growth data between the specified dates.
    * @param start The start date (inclusive)

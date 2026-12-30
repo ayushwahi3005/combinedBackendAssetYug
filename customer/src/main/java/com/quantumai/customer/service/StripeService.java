@@ -342,6 +342,7 @@ public class StripeService {
             paymentMethodMap.put("card", cardMap);
             response.put("payment_method", paymentMethodMap);
             response.put("cardProvider", card.getBrand());
+            response.put("subscriptionName", optionalPayment.get().getSubscriptionName());
           }
         } else {
           response.put("payment_method", null);

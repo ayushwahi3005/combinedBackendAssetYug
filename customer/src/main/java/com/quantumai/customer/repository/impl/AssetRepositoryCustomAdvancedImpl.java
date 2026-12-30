@@ -45,7 +45,7 @@ public class AssetRepositoryCustomAdvancedImpl implements AssetRepositoryCustomA
     @Autowired
     private AssetCheckInOutRepository assetCheckInOutRepository;
 
-
+    private static final int DUE_SOON_DAYS = 7;
     @Override
     public PaginatedAssetResponseDTO getAssetsWithAdvancedFilter(AssetAdvancedFilterDTO filter) {
         log.info("Fetching assets with advanced filter - companyId: {}, sortField: {}, sortDir: {}",
@@ -213,7 +213,8 @@ public class AssetRepositoryCustomAdvancedImpl implements AssetRepositoryCustomA
     private Map<String, String> inspectionStatuses(List<String> assetIds, Map<String, Integer> overdueCounts) {
         LocalDate currentDate = LocalDate.now();
         String today = currentDate.toString();
-        String dueSoonStart = currentDate.minusDays(7).toString();
+        String dueSoonEnd = currentDate.plusDays(DUE_SOON_DAYS).toString();
+
         Query frequencyQuery = new Query(Criteria.where("assetId").in(assetIds));
         frequencyQuery.fields().include("assetId").include("nextInspectionDate");
 
@@ -223,25 +224,26 @@ public class AssetRepositoryCustomAdvancedImpl implements AssetRepositoryCustomA
             if (assetId == null) {
                 continue;
             }
+
             String nextInspectionDate = inspectionDate(frequency.getNextInspectionDate());
             if (nextInspectionDate == null) {
                 statuses.putIfAbsent(assetId, "Up to Date");
                 continue;
             }
-            if (nextInspectionDate.compareTo(today) > 0) {
-                if (!"Overdue".equals(statuses.get(assetId)) && !"Due Soon".equals(statuses.get(assetId))) {
-                    statuses.put(assetId, "Up to Date");
-                }
-                continue;
-            }
-            if (nextInspectionDate.compareTo(dueSoonStart) >= 0) {
+
+            if (nextInspectionDate.compareTo(today) < 0) {
+                // Before today -> Overdue (highest severity, always wins)
+                overdueCounts.merge(assetId, 1, Integer::sum);
+                statuses.put(assetId, "Overdue");
+            } else if (nextInspectionDate.compareTo(dueSoonEnd) <= 0) {
+                // Today through today + 7 days -> Due Soon (only if not already Overdue)
                 if (!"Overdue".equals(statuses.get(assetId))) {
                     statuses.put(assetId, "Due Soon");
                 }
-                continue;
+            } else {
+                // Later than today + 7 days -> Up to Date (never downgrades Overdue/Due Soon)
+                statuses.putIfAbsent(assetId, "Up to Date");
             }
-            overdueCounts.merge(assetId, 1, Integer::sum);
-            statuses.put(assetId, "Overdue");
         }
         return statuses;
     }

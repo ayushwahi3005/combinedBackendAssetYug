@@ -1,6 +1,8 @@
 package com.quantumai.customer.entity;
 
 import java.time.LocalDateTime;
+
+import com.quantumai.customer.entity.enums.SubscriptionName;
 import lombok.Data;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.mapping.Document;
@@ -32,6 +34,8 @@ public class Payment {
   private String description;
 
   private SubscriptionPlan planSelected;
+
+  private SubscriptionName subscriptionName;
 
   private Long companyId;
 

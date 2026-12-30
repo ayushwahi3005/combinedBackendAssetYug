@@ -1,6 +1,7 @@
 package com.quantumai.customer.service;
 
 import com.quantumai.customer.entity.*;
+import com.quantumai.customer.entity.enums.SubscriptionName;
 import com.quantumai.customer.exception.PlanDowngradeException;
 import com.quantumai.customer.exception.PlanPersonException;
 import com.quantumai.customer.repository.CustomerStripeDetailsRepository;
@@ -12,12 +13,17 @@ import com.stripe.model.*;
 import com.stripe.model.Customer;
 import com.stripe.model.Subscription;
 import com.stripe.param.*;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.*;
 import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -25,6 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @Transactional
+@Slf4j
 public class PaymentService {
 
   private final StripeService stripeService;
@@ -45,6 +52,15 @@ public class PaymentService {
   private final String scaleMonthlyPriceId = "price_1UJveLDbrtjFAyfvoDifD1JJ"; // Replace with your actual price ID for scale monthly
   private final String scaleYearlyPriceId = "price_1UJveuDbrtjFAyfvEOWIVwyx"; // Replace with your actual price ID for scale yearly
 
+  private final double  growthMonthlyPrice = 19.99; // Replace with your actual price ID for growth monthly
+  private final double growthYearlyPrice =216; // Replace with your actual price ID for growth yearly
+  private final double scaleMonthlyPrice =24.99; // Replace with your actual price ID for scale monthly
+  private final double scaleYearlyPrice =270;
+
+  private static final BigDecimal GROWTH_MONTHLY = new BigDecimal("19.99");
+  private static final BigDecimal SCALE_MONTHLY  = new BigDecimal("24.99");
+  private static final BigDecimal GROWTH_YEARLY = new BigDecimal("216");
+  private static final BigDecimal SCALE_YEARLY  = new BigDecimal("270");
 
   public PaymentService(StripeService stripeService) {
     this.stripeService = stripeService;
@@ -115,7 +131,11 @@ public class PaymentService {
 
       Optional<CustomerStripeDetails> optionalCustomerStripeDetails =
           customerStripeDetailsRepository.findByCompanyId(companyId);
-      if (currentPlanName==existingPlanName&&existingPlan == planSelected
+//      log.info("Current Plan Name: {}, Existing Plan Name: {}, Existing Plan: {}, Selected Plan: {}, Existing Person: {}, Selected Person: {}",
+//          currentPlanName, existingPlanName, existingPlan, planSelected, existingSubscriptionOptional.get().getPerson(), quantity.intValue());
+//      log.info("Value :{}", currentPlanName.equals(existingPlanName) &&existingPlan == planSelected
+//              && existingSubscriptionOptional.get().getPerson() == quantity.intValue());
+      if (currentPlanName.equals(existingPlanName) &&existingPlan == planSelected
           && existingSubscriptionOptional.get().getPerson() == quantity.intValue()) {
         throw new PlanPersonException("Same Plan Cannot be Selected");
       }
@@ -347,6 +367,12 @@ public class PaymentService {
       payment.setPaymentStatus(PaymentStatus.PENDING);
       Long invoiceSeq = invoiceService.getNextInvoiceSequence();
       payment.setPaymentId("INV-"+invoiceSeq);
+      if(currentPlanName.equals("Scale")){
+        payment.setSubscriptionName(SubscriptionName.Scale);
+      }
+      else {
+        payment.setSubscriptionName(SubscriptionName.Growth);
+      }
       payment.setPaymentType(PaymentType.CREDIT_CARD);
       payment.setDescription("Subscription Payment");
       payment.setCompanyId(companyId);
@@ -621,165 +647,263 @@ public class PaymentService {
     }
   }
 
-  public void startUpcomingSubscriptionStripe(Long companyId, String companyName, String email)
-      throws PlanDowngradeException, Exception {
-    List<com.quantumai.customer.entity.Subscription> subscriptionList =
-        subscriptionRepository.findByCompanyId(companyId);
-    Optional<com.quantumai.customer.entity.Subscription> optionalUpcomingPlan =
-        subscriptionRepository.findByCompanyIdAndStatus(companyId, SubscriptionEnum.UPCOMING);
-    Optional<com.quantumai.customer.entity.Subscription> optionalCurrentPlan =
-        subscriptionRepository.findByCompanyIdAndStatus(companyId, SubscriptionEnum.ACTIVE);
+  // ADD these two constants next to GROWTH_MONTHLY / SCALE_MONTHLY:
+  // private static final BigDecimal GROWTH_YEARLY = new BigDecimal("216");
+  // private static final BigDecimal SCALE_YEARLY  = new BigDecimal("270");
 
-    String priceAmountTag;
+  // Replace ONLY this method in PaymentService. No new imports are needed
+  // (BigDecimal, RoundingMode, GROWTH_MONTHLY and SCALE_MONTHLY already exist in your class).
+  // The class is already @Transactional, so the DB writes commit or roll back together.
+  public void startUpcomingSubscriptionStripe(Long companyId, String companyName, String email)
+          throws PlanDowngradeException, Exception {
+    List<com.quantumai.customer.entity.Subscription> subscriptionList =
+            subscriptionRepository.findByCompanyId(companyId);
+    Optional<com.quantumai.customer.entity.Subscription> optionalUpcomingPlan =
+            subscriptionRepository.findByCompanyIdAndStatus(companyId, SubscriptionEnum.UPCOMING);
+    Optional<com.quantumai.customer.entity.Subscription> optionalCurrentPlan =
+            subscriptionRepository.findByCompanyIdAndStatus(companyId, SubscriptionEnum.ACTIVE);
+
     if (optionalUpcomingPlan.isPresent()) {
 
       Optional<CustomerStripeDetails> optionalCustomerStripeDetails =
-          customerStripeDetailsRepository.findByCompanyId(companyId);
+              customerStripeDetailsRepository.findByCompanyId(companyId);
       if (optionalCustomerStripeDetails.isPresent()) {
 
         if (optionalCurrentPlan.isPresent()) {
           com.quantumai.customer.entity.Subscription currentSubscription =
-              optionalCurrentPlan.get();
+                  optionalCurrentPlan.get();
           com.quantumai.customer.entity.Subscription upcomingSubscription =
-              optionalUpcomingPlan.get();
+                  optionalUpcomingPlan.get();
           System.out.println(
-              "=======> Current Person "
-                  + currentSubscription.getPerson()
-                  + " Upcoming Person "
-                  + upcomingSubscription.getPerson());
+                  "=======> Current Person "
+                          + currentSubscription.getPerson()
+                          + " Upcoming Person "
+                          + upcomingSubscription.getPerson());
+          log.info("current[{}|{}|{}] upcoming[{}|{}|{}]",
+                  currentSubscription.getSubscriptionName(), currentSubscription.getSubscriptionPlan(), currentSubscription.getPerson(),
+                  upcomingSubscription.getSubscriptionName(), upcomingSubscription.getSubscriptionPlan(), upcomingSubscription.getPerson());
           if (currentSubscription.getSubscriptionPlan() == SubscriptionPlan.MONTHLY
-              && upcomingSubscription.getSubscriptionPlan() == SubscriptionPlan.MONTHLY
-              && upcomingSubscription.getPerson() > currentSubscription.getPerson()) {
+                  && upcomingSubscription.getSubscriptionPlan() == SubscriptionPlan.MONTHLY
+                  && upcomingSubscription.getPerson() >= currentSubscription.getPerson()) {
 
             String stripeCustomerId = optionalCustomerStripeDetails.get().getCustomerId();
-
-            // Get the saved payment method ID
             String paymentMethodId = optionalCustomerStripeDetails.get().getPaymentMethodId();
-            Double amountPerPerson =
-                upcomingSubscription.getAmount() / upcomingSubscription.getPerson();
-            Long totalAmount =
-                (upcomingSubscription.getPerson() - currentSubscription.getPerson())
-                    * amountPerPerson.longValue();
+            BigDecimal totalAmount; // dollars, kept as BigDecimal so cents are never truncated
+            if (currentSubscription.getSubscriptionName().equals("Growth")
+                    && upcomingSubscription.getSubscriptionName().equals("Scale")) {
+              int currentSeats = currentSubscription.getPerson();
+              int upcomingSeats = upcomingSubscription.getPerson();
+
+              // Existing seats pay the price difference for the plan upgrade
+              BigDecimal upgradeCost =
+                      SCALE_MONTHLY.subtract(GROWTH_MONTHLY).multiply(BigDecimal.valueOf(currentSeats));
+
+              // Newly added seats pay the full new plan price
+              int addedSeats = Math.max(0, upcomingSeats - currentSeats);
+              BigDecimal newSeatsCost = SCALE_MONTHLY.multiply(BigDecimal.valueOf(addedSeats));
+
+              totalAmount = upgradeCost.add(newSeatsCost);
+
+            } else if ((currentSubscription.getSubscriptionName().equals("Scale")
+                    && upcomingSubscription.getSubscriptionName().equals("Scale")
+                    && (upcomingSubscription.getPerson().equals(currentSubscription.getPerson())))
+                    || (currentSubscription.getSubscriptionName().equals("Growth")
+                    && upcomingSubscription.getSubscriptionName().equals("Growth")
+                    && (upcomingSubscription.getPerson().equals(currentSubscription.getPerson())))
+                    || (currentSubscription.getSubscriptionName().equals("Scale")
+                    && upcomingSubscription.getSubscriptionName().equals("Growth"))) {
+              throw new PlanDowngradeException("Cannot Process Request");
+
+            } else {
+              // Same plan, more seats: new seats pay the per-seat price (no truncation)
+              BigDecimal amountPerPerson =
+                      BigDecimal.valueOf(upcomingSubscription.getAmount())
+                              .divide(
+                                      BigDecimal.valueOf(upcomingSubscription.getPerson()),
+                                      2,
+                                      RoundingMode.HALF_UP);
+              totalAmount =
+                      amountPerPerson.multiply(
+                              BigDecimal.valueOf(
+                                      upcomingSubscription.getPerson() - currentSubscription.getPerson()));
+            }
+
+            // Single source of truth for the charge amount
+            long amountInCents =
+                    totalAmount.movePointRight(2).setScale(0, RoundingMode.HALF_UP).longValueExact();
+            log.info("Monthly upgrade: total=${}, cents={}", totalAmount, amountInCents);
+
+            if (amountInCents > 0 && amountInCents < 50) {
+              throw new Exception(
+                      "Charge of " + amountInCents + " cents is below Stripe's minimum of 50 cents");
+            }
+
             if (stripeCustomerId != null && paymentMethodId != null) {
-              // Call function to create payment
-              PaymentIntentCreateParams params =
-                  PaymentIntentCreateParams.builder()
-                      .setCustomer(stripeCustomerId) // Set customer ID
-                      .setAmount(totalAmount * 100) // Convert amount to cents
-                      .setCurrency("usd") // Change as per your currency
-                      .setPaymentMethod(paymentMethodId) // Use the saved card
-                      .setConfirm(true) // Confirm payment immediately
-                      .setOffSession(
-                          true) // Use for subscriptions to charge without user interaction
-                      .build();
 
-              PaymentIntent paymentIntent = PaymentIntent.create(params);
-              // Off-session confirm has no subscription invoice, so invoice.payment_succeeded
-              // never fires. Apply the result here; the webhook often arrives before commit.
-              if (!"succeeded".equals(paymentIntent.getStatus())) {
-                throw new Exception(
-                    "Payment was not completed. Status: " + paymentIntent.getStatus());
+              // Only charge when there is something to charge; a $0 change still activates the plan
+              if (amountInCents >= 50) {
+                PaymentIntentCreateParams params =
+                        PaymentIntentCreateParams.builder()
+                                .setCustomer(stripeCustomerId) // Set customer ID
+                                .setAmount(amountInCents) // already in cents
+                                .setCurrency("usd") // Change as per your currency
+                                .setPaymentMethod(paymentMethodId) // Use the saved card
+                                .setConfirm(true) // Confirm payment immediately
+                                .setOffSession(
+                                        true) // Use for subscriptions to charge without user interaction
+                                .build();
+                log.info("PaymentIntentCreateParams: " + params.toString());
+                PaymentIntent paymentIntent = PaymentIntent.create(params);
+                if (!"succeeded".equals(paymentIntent.getStatus())) {
+                  throw new Exception(
+                          "Payment was not completed. Status: " + paymentIntent.getStatus());
+                }
+                System.out.println(
+                        "Payment successful. PaymentIntent ID: " + paymentIntent.getId());
+
+                Payment payment = new Payment();
+                payment.setPaymentStatus(PaymentStatus.PENDING);
+                Long invoiceSeq = invoiceService.getNextInvoiceSequence();
+                payment.setPaymentId("INV-" + invoiceSeq);
+                payment.setPaymentType(PaymentType.CREDIT_CARD);
+                if(upcomingSubscription.getSubscriptionName().equals("Growth")){
+                  payment.setSubscriptionName(SubscriptionName.Growth);
+                }
+                else {
+                  payment.setSubscriptionName(SubscriptionName.Scale);
+                }
+                payment.setDescription("Subscription Payment");
+                payment.setCompanyId(companyId);
+                payment.setAmount(totalAmount.doubleValue());
+                payment.setPlanSelected(SubscriptionPlan.MONTHLY);
+                payment.setPerson(
+                        upcomingSubscription.getPerson() - currentSubscription.getPerson());
+                payment.setTransactionDate(LocalDateTime.now());
+                applyPaymentBillingPeriod(payment, currentSubscription);
+
+                payment.setPaymentIntentId(paymentIntent.getId());
+                if (paymentIntent.getLatestCharge() != null) {
+                  payment.setChargeId(paymentIntent.getLatestCharge()); // charge ID string
+                }
+
+                payment.setInvoiceId(paymentIntent.getInvoice());
+                paymentRepository.save(payment);
+              } else {
+                log.info("No charge required for companyId={}; activating upcoming plan", companyId);
+                activateUpcomingSubscriptionOnPaymentSuccess(companyId);
               }
-              System.out.println("Payment successful. PaymentIntent ID: " + paymentIntent.getId());
-
-              Payment payment = new Payment();
-              payment.setPaymentStatus(PaymentStatus.PAID);
-              Long invoiceSeq = invoiceService.getNextInvoiceSequence();
-              payment.setPaymentId("INV-"+invoiceSeq);
-              payment.setPaymentType(PaymentType.CREDIT_CARD);
-              payment.setDescription("Subscription Payment");
-              payment.setCompanyId(companyId);
-              payment.setAmount(totalAmount.doubleValue());
-              payment.setPlanSelected(SubscriptionPlan.MONTHLY);
-              payment.setPerson(upcomingSubscription.getPerson() - currentSubscription.getPerson());
-              payment.setTransactionDate(LocalDateTime.now());
-              applyPaymentBillingPeriod(payment, currentSubscription);
-
-              payment.setPaymentIntentId(paymentIntent.getId());
-              if (paymentIntent.getLatestCharge() != null&& paymentIntent.getLatestChargeObject()!=null) {
-                payment.setChargeId(paymentIntent.getLatestChargeObject().getId());
-              }
-
-              payment.setInvoiceId(paymentIntent.getInvoice());
-              paymentRepository.save(payment);
-
-              upcomingSubscription.setStatus(SubscriptionEnum.ACTIVE);
-              alignToCurrentBillingPeriod(upcomingSubscription, currentSubscription);
-              preserveUpcomingPlanName(upcomingSubscription, currentSubscription);
-              subscriptionRepository.save(upcomingSubscription);
-              subscriptionRepository.delete(currentSubscription);
             } else {
               throw new Exception("Stripe Customer ID or Payment Method ID is missing");
             }
           } else if (currentSubscription.getSubscriptionPlan() == SubscriptionPlan.ANNUAL
-              && upcomingSubscription.getSubscriptionPlan() == SubscriptionPlan.ANNUAL
-              && upcomingSubscription.getPerson() > currentSubscription.getPerson()) {
+                  && upcomingSubscription.getSubscriptionPlan() == SubscriptionPlan.ANNUAL
+                  && upcomingSubscription.getPerson() >= currentSubscription.getPerson()) {
 
             String stripeCustomerId = optionalCustomerStripeDetails.get().getCustomerId();
 
             // Get the saved payment method ID
             String paymentMethodId = optionalCustomerStripeDetails.get().getPaymentMethodId();
-            //            int
-            // leftMonths=currentSubscription.getExpiryDate().getMonthValue()-LocalDate.now().getMonthValue();
             long leftMonths =
-                ChronoUnit.MONTHS.between(
-                    LocalDate.now().withDayOfMonth(1),
-                    currentSubscription.getExpiryDate().withDayOfMonth(1));
-            long amount =
-                (upcomingSubscription.getAmount().longValue() * leftMonths)
-                    / (12L * upcomingSubscription.getPerson());
+                    ChronoUnit.MONTHS.between(
+                            LocalDate.now().withDayOfMonth(1),
+                            currentSubscription.getExpiryDate().withDayOfMonth(1));
+            if (leftMonths < 0) {
+              leftMonths = 0;
+            }
             int increasedPerson =
-                upcomingSubscription.getPerson() - currentSubscription.getPerson();
+                    upcomingSubscription.getPerson() - currentSubscription.getPerson();
+
+            BigDecimal totalAmount;
+            String fromName = currentSubscription.getSubscriptionName();
+            String toName = upcomingSubscription.getSubscriptionName();
+            if (fromName.equals("Growth") && toName.equals("Scale")) {
+              // e.g. 10 Growth -> 15 Scale = 10 * (270 - 216) + 5 * 270
+              totalAmount =
+                      SCALE_YEARLY
+                              .subtract(GROWTH_YEARLY)
+                              .multiply(BigDecimal.valueOf(currentSubscription.getPerson()))
+                              .add(SCALE_YEARLY.multiply(BigDecimal.valueOf(increasedPerson)));
+            } else if (fromName.equals("Scale") && toName.equals("Growth")) {
+              throw new PlanDowngradeException("Cannot Process Request"); // downgrade not allowed
+            } else if (increasedPerson == 0) {
+              throw new PlanDowngradeException("Cannot Process Request"); // same plan, same seats
+            } else {
+              // Same plan, more seats: per-seat price for the remaining months, rounded to cents
+              BigDecimal amountPerPerson =
+                      BigDecimal.valueOf(upcomingSubscription.getAmount())
+                              .multiply(BigDecimal.valueOf(leftMonths))
+                              .divide(
+                                      BigDecimal.valueOf(12L * upcomingSubscription.getPerson()),
+                                      2,
+                                      RoundingMode.HALF_UP);
+              totalAmount = amountPerPerson.multiply(BigDecimal.valueOf(increasedPerson));
+            }
+            long amountInCents =
+                    totalAmount.movePointRight(2).setScale(0, RoundingMode.HALF_UP).longValueExact();
+
             System.out.println(
-                "leftMonths-->"
-                    + leftMonths
-                    + "Amount---------->"
-                    + amount
-                    + " increasedPerson--->"
-                    + increasedPerson);
+                    "leftMonths-->"
+                            + leftMonths
+                            + " Amount---------->"
+                            + totalAmount
+                            + " increasedPerson--->"
+                            + increasedPerson);
+
+            if (amountInCents > 0 && amountInCents < 50) {
+              throw new Exception(
+                      "Charge of " + amountInCents + " cents is below Stripe's minimum of 50 cents");
+            }
+
             if (stripeCustomerId != null && paymentMethodId != null) {
-              // Call function to create payment
-              PaymentIntentCreateParams params =
-                  PaymentIntentCreateParams.builder()
-                      .setCustomer(stripeCustomerId) // Set customer ID
-                      .setAmount(amount * 100 * increasedPerson) // Convert amount to cents
-                      .setCurrency("usd") // Change as per your currency
-                      .setPaymentMethod(paymentMethodId) // Use the saved card
-                      .setConfirm(true) // Confirm payment immediately
-                      .setOffSession(
-                          true) // Use for subscriptions to charge without user interaction
-                      .build();
 
-              PaymentIntent paymentIntent = PaymentIntent.create(params);
-              System.out.println("Payment successful. PaymentIntent ID: " + paymentIntent.getId());
+              // leftMonths == 0 gives a $0 charge: skip Stripe and just activate the plan
+              if (amountInCents >= 50) {
+                PaymentIntentCreateParams params =
+                        PaymentIntentCreateParams.builder()
+                                .setCustomer(stripeCustomerId) // Set customer ID
+                                .setAmount(amountInCents) // already in cents
+                                .setCurrency("usd") // Change as per your currency
+                                .setPaymentMethod(paymentMethodId) // Use the saved card
+                                .setConfirm(true) // Confirm payment immediately
+                                .setOffSession(
+                                        true) // Use for subscriptions to charge without user interaction
+                                .build();
 
-              Payment payment = new Payment();
-              payment.setPaymentStatus(PaymentStatus.PENDING);
-              Long invoiceSeq = invoiceService.getNextInvoiceSequence();
-              payment.setPaymentId("INV-"+invoiceSeq);
-              payment.setPaymentType(PaymentType.CREDIT_CARD);
-              payment.setDescription("Subscription Payment");
-              payment.setCompanyId(companyId);
-              payment.setAmount(amount * 1.00 * increasedPerson);
-              payment.setPerson(increasedPerson);
-              applyPaymentBillingPeriod(payment, currentSubscription);
-              payment.setPlanSelected(SubscriptionPlan.ANNUAL);
-              payment.setTransactionDate(LocalDateTime.now());
-              payment.setPaymentIntentId(paymentIntent.getId());
-              if (paymentIntent.getLatestCharge() != null) {
-                payment.setChargeId(paymentIntent.getLatestChargeObject().getId());
-              }
+                PaymentIntent paymentIntent = PaymentIntent.create(params);
+                System.out.println(
+                        "Payment successful. PaymentIntent ID: " + paymentIntent.getId());
 
-              // Set invoiceId from subscription’s invoice id
+                Payment payment = new Payment();
+                payment.setPaymentStatus(PaymentStatus.PENDING);
+                Long invoiceSeq = invoiceService.getNextInvoiceSequence();
+                payment.setPaymentId("INV-" + invoiceSeq);
+                if(upcomingSubscription.getSubscriptionName().equals("Growth")){
+                  payment.setSubscriptionName(SubscriptionName.Growth);
+                }
+                else {
+                  payment.setSubscriptionName(SubscriptionName.Scale);
+                }
+                payment.setPaymentType(PaymentType.CREDIT_CARD);
+                payment.setDescription("Subscription Payment");
+                payment.setCompanyId(companyId);
+                payment.setAmount(totalAmount.doubleValue());
+                payment.setPerson(increasedPerson);
+                applyPaymentBillingPeriod(payment, currentSubscription);
+                payment.setPlanSelected(SubscriptionPlan.ANNUAL);
+                payment.setTransactionDate(LocalDateTime.now());
+                payment.setPaymentIntentId(paymentIntent.getId());
+                if (paymentIntent.getLatestCharge() != null) {
+                  payment.setChargeId(paymentIntent.getLatestCharge()); // charge ID string
+                }
 
+                // Set invoiceId from subscription's invoice id
                 payment.setInvoiceId(paymentIntent.getInvoice());
 
-              paymentRepository.save(payment);
-
-              upcomingSubscription.setStatus(SubscriptionEnum.ACTIVE);
-              alignToCurrentBillingPeriod(upcomingSubscription, currentSubscription);
-              preserveUpcomingPlanName(upcomingSubscription, currentSubscription);
-              subscriptionRepository.save(upcomingSubscription);
+                paymentRepository.save(payment);
+              } else {
+                log.info("No charge required for companyId={}; activating upcoming plan", companyId);
+                activateUpcomingSubscriptionOnPaymentSuccess(companyId);
+              }
             } else {
               throw new Exception("Stripe Customer ID or Payment Method ID is missing");
             }
@@ -788,6 +912,480 @@ public class PaymentService {
           }
         }
       }
+    }
+  }
+//  public void startUpcomingSubscriptionStripe(Long companyId, String companyName, String email)
+//          throws PlanDowngradeException, Exception {
+//    List<com.quantumai.customer.entity.Subscription> subscriptionList =
+//            subscriptionRepository.findByCompanyId(companyId);
+//    Optional<com.quantumai.customer.entity.Subscription> optionalUpcomingPlan =
+//            subscriptionRepository.findByCompanyIdAndStatus(companyId, SubscriptionEnum.UPCOMING);
+//    Optional<com.quantumai.customer.entity.Subscription> optionalCurrentPlan =
+//            subscriptionRepository.findByCompanyIdAndStatus(companyId, SubscriptionEnum.ACTIVE);
+//
+//    if (optionalUpcomingPlan.isPresent()) {
+//
+//      Optional<CustomerStripeDetails> optionalCustomerStripeDetails =
+//              customerStripeDetailsRepository.findByCompanyId(companyId);
+//      if (optionalCustomerStripeDetails.isPresent()) {
+//
+//        if (optionalCurrentPlan.isPresent()) {
+//          com.quantumai.customer.entity.Subscription currentSubscription =
+//                  optionalCurrentPlan.get();
+//          com.quantumai.customer.entity.Subscription upcomingSubscription =
+//                  optionalUpcomingPlan.get();
+//          System.out.println(
+//                  "=======> Current Person "
+//                          + currentSubscription.getPerson()
+//                          + " Upcoming Person "
+//                          + upcomingSubscription.getPerson());
+//          if (currentSubscription.getSubscriptionPlan() == SubscriptionPlan.MONTHLY
+//                  && upcomingSubscription.getSubscriptionPlan() == SubscriptionPlan.MONTHLY
+//                  && upcomingSubscription.getPerson() >= currentSubscription.getPerson()) {
+//
+//            String stripeCustomerId = optionalCustomerStripeDetails.get().getCustomerId();
+//            String paymentMethodId = optionalCustomerStripeDetails.get().getPaymentMethodId();
+//            BigDecimal totalAmount; // dollars, kept as BigDecimal so cents are never truncated
+//            if (currentSubscription.getSubscriptionName().equals("Growth")
+//                    && upcomingSubscription.getSubscriptionName().equals("Scale")) {
+//              int currentSeats = currentSubscription.getPerson();
+//              int upcomingSeats = upcomingSubscription.getPerson();
+//
+//              // Existing seats pay the price difference for the plan upgrade
+//              BigDecimal upgradeCost =
+//                      SCALE_MONTHLY.subtract(GROWTH_MONTHLY).multiply(BigDecimal.valueOf(currentSeats));
+//
+//              // Newly added seats pay the full new plan price
+//              int addedSeats = Math.max(0, upcomingSeats - currentSeats);
+//              BigDecimal newSeatsCost = SCALE_MONTHLY.multiply(BigDecimal.valueOf(addedSeats));
+//
+//              totalAmount = upgradeCost.add(newSeatsCost);
+//
+//            } else if ((currentSubscription.getSubscriptionName().equals("Scale")
+//                    && upcomingSubscription.getSubscriptionName().equals("Scale")
+//                    && (upcomingSubscription.getPerson().equals(currentSubscription.getPerson())))
+//                    || (currentSubscription.getSubscriptionName().equals("Growth")
+//                    && upcomingSubscription.getSubscriptionName().equals("Growth")
+//                    && (upcomingSubscription.getPerson().equals(currentSubscription.getPerson())))
+//                    || (currentSubscription.getSubscriptionName().equals("Scale")
+//                    && upcomingSubscription.getSubscriptionName().equals("Growth"))) {
+//              throw new PlanDowngradeException("Cannot Process Request");
+//
+//            } else {
+//              // Same plan, more seats: new seats pay the per-seat price (no truncation)
+//              BigDecimal amountPerPerson =
+//                      BigDecimal.valueOf(upcomingSubscription.getAmount())
+//                              .divide(
+//                                      BigDecimal.valueOf(upcomingSubscription.getPerson()),
+//                                      2,
+//                                      RoundingMode.HALF_UP);
+//              totalAmount =
+//                      amountPerPerson.multiply(
+//                              BigDecimal.valueOf(
+//                                      upcomingSubscription.getPerson() - currentSubscription.getPerson()));
+//            }
+//
+//            // Single source of truth for the charge amount
+//            long amountInCents =
+//                    totalAmount.movePointRight(2).setScale(0, RoundingMode.HALF_UP).longValueExact();
+//            log.info("Monthly upgrade: total=${}, cents={}", totalAmount, amountInCents);
+//
+//            if (amountInCents > 0 && amountInCents < 50) {
+//              throw new Exception(
+//                      "Charge of " + amountInCents + " cents is below Stripe's minimum of 50 cents");
+//            }
+//
+//            if (stripeCustomerId != null && paymentMethodId != null) {
+//
+//              // Only charge when there is something to charge; a $0 change still activates the plan
+//              if (amountInCents >= 50) {
+//                PaymentIntentCreateParams params =
+//                        PaymentIntentCreateParams.builder()
+//                                .setCustomer(stripeCustomerId) // Set customer ID
+//                                .setAmount(amountInCents) // already in cents
+//                                .setCurrency("usd") // Change as per your currency
+//                                .setPaymentMethod(paymentMethodId) // Use the saved card
+//                                .setConfirm(true) // Confirm payment immediately
+//                                .setOffSession(
+//                                        true) // Use for subscriptions to charge without user interaction
+//                                .build();
+//                log.info("PaymentIntentCreateParams: " + params.toString());
+//                PaymentIntent paymentIntent = PaymentIntent.create(params);
+//                // Off-session confirm has no subscription invoice, so invoice.payment_succeeded
+//                // never fires. Apply the result here; the webhook often arrives before commit.
+//                if (!"succeeded".equals(paymentIntent.getStatus())) {
+//                  throw new Exception(
+//                          "Payment was not completed. Status: " + paymentIntent.getStatus());
+//                }
+//                System.out.println(
+//                        "Payment successful. PaymentIntent ID: " + paymentIntent.getId());
+//
+//                Payment payment = new Payment();
+//                payment.setPaymentStatus(PaymentStatus.PAID);
+//                Long invoiceSeq = invoiceService.getNextInvoiceSequence();
+//                payment.setPaymentId("INV-" + invoiceSeq);
+//                payment.setPaymentType(PaymentType.CREDIT_CARD);
+//                payment.setDescription("Subscription Payment");
+//                payment.setCompanyId(companyId);
+//                payment.setAmount(totalAmount.doubleValue());
+//                payment.setPlanSelected(SubscriptionPlan.MONTHLY);
+//                payment.setPerson(
+//                        upcomingSubscription.getPerson() - currentSubscription.getPerson());
+//                payment.setTransactionDate(LocalDateTime.now());
+//                applyPaymentBillingPeriod(payment, currentSubscription);
+//
+//                payment.setPaymentIntentId(paymentIntent.getId());
+//                if (paymentIntent.getLatestCharge() != null) {
+//                  payment.setChargeId(paymentIntent.getLatestCharge()); // charge ID string
+//                }
+//
+//                payment.setInvoiceId(paymentIntent.getInvoice());
+//                paymentRepository.save(payment);
+//              } else {
+//                log.info("No charge required for companyId={}; activating upcoming plan", companyId);
+//              }
+//
+//              upcomingSubscription.setStatus(SubscriptionEnum.ACTIVE);
+//              alignToCurrentBillingPeriod(upcomingSubscription, currentSubscription);
+//              preserveUpcomingPlanName(upcomingSubscription, currentSubscription);
+//              subscriptionRepository.save(upcomingSubscription);
+//              subscriptionRepository.delete(currentSubscription);
+//            } else {
+//              throw new Exception("Stripe Customer ID or Payment Method ID is missing");
+//            }
+//          } else if (currentSubscription.getSubscriptionPlan() == SubscriptionPlan.ANNUAL
+//                  && upcomingSubscription.getSubscriptionPlan() == SubscriptionPlan.ANNUAL
+//                  && upcomingSubscription.getPerson() > currentSubscription.getPerson()) {
+//
+//            String stripeCustomerId = optionalCustomerStripeDetails.get().getCustomerId();
+//
+//            // Get the saved payment method ID
+//            String paymentMethodId = optionalCustomerStripeDetails.get().getPaymentMethodId();
+//            long leftMonths =
+//                    ChronoUnit.MONTHS.between(
+//                            LocalDate.now().withDayOfMonth(1),
+//                            currentSubscription.getExpiryDate().withDayOfMonth(1));
+//            if (leftMonths < 0) {
+//              leftMonths = 0;
+//            }
+//            int increasedPerson =
+//                    upcomingSubscription.getPerson() - currentSubscription.getPerson();
+//
+//            // per-seat price for the remaining months, rounded to cents (no integer division)
+//            BigDecimal amountPerPerson =
+//                    BigDecimal.valueOf(upcomingSubscription.getAmount())
+//                            .multiply(BigDecimal.valueOf(leftMonths))
+//                            .divide(
+//                                    BigDecimal.valueOf(12L * upcomingSubscription.getPerson()),
+//                                    2,
+//                                    RoundingMode.HALF_UP);
+//            BigDecimal totalAmount = amountPerPerson.multiply(BigDecimal.valueOf(increasedPerson));
+//            long amountInCents =
+//                    totalAmount.movePointRight(2).setScale(0, RoundingMode.HALF_UP).longValueExact();
+//
+//            System.out.println(
+//                    "leftMonths-->"
+//                            + leftMonths
+//                            + " Amount---------->"
+//                            + totalAmount
+//                            + " increasedPerson--->"
+//                            + increasedPerson);
+//
+//            if (amountInCents > 0 && amountInCents < 50) {
+//              throw new Exception(
+//                      "Charge of " + amountInCents + " cents is below Stripe's minimum of 50 cents");
+//            }
+//
+//            if (stripeCustomerId != null && paymentMethodId != null) {
+//
+//              // leftMonths == 0 gives a $0 charge: skip Stripe and just activate the plan
+//              if (amountInCents >= 50) {
+//                PaymentIntentCreateParams params =
+//                        PaymentIntentCreateParams.builder()
+//                                .setCustomer(stripeCustomerId) // Set customer ID
+//                                .setAmount(amountInCents) // already in cents
+//                                .setCurrency("usd") // Change as per your currency
+//                                .setPaymentMethod(paymentMethodId) // Use the saved card
+//                                .setConfirm(true) // Confirm payment immediately
+//                                .setOffSession(
+//                                        true) // Use for subscriptions to charge without user interaction
+//                                .build();
+//
+//                PaymentIntent paymentIntent = PaymentIntent.create(params);
+//                System.out.println(
+//                        "Payment successful. PaymentIntent ID: " + paymentIntent.getId());
+//
+//                Payment payment = new Payment();
+//                payment.setPaymentStatus(PaymentStatus.PENDING);
+//                Long invoiceSeq = invoiceService.getNextInvoiceSequence();
+//                payment.setPaymentId("INV-" + invoiceSeq);
+//                payment.setPaymentType(PaymentType.CREDIT_CARD);
+//                payment.setDescription("Subscription Payment");
+//                payment.setCompanyId(companyId);
+//                payment.setAmount(totalAmount.doubleValue());
+//                payment.setPerson(increasedPerson);
+//                applyPaymentBillingPeriod(payment, currentSubscription);
+//                payment.setPlanSelected(SubscriptionPlan.ANNUAL);
+//                payment.setTransactionDate(LocalDateTime.now());
+//                payment.setPaymentIntentId(paymentIntent.getId());
+//                if (paymentIntent.getLatestCharge() != null) {
+//                  payment.setChargeId(paymentIntent.getLatestCharge()); // charge ID string
+//                }
+//
+//                // Set invoiceId from subscription's invoice id
+//                payment.setInvoiceId(paymentIntent.getInvoice());
+//
+//                paymentRepository.save(payment);
+//              } else {
+//                log.info("No charge required for companyId={}; activating upcoming plan", companyId);
+//              }
+//
+//              upcomingSubscription.setStatus(SubscriptionEnum.ACTIVE);
+//              alignToCurrentBillingPeriod(upcomingSubscription, currentSubscription);
+//              preserveUpcomingPlanName(upcomingSubscription, currentSubscription);
+//              subscriptionRepository.save(upcomingSubscription);
+//            } else {
+//              throw new Exception("Stripe Customer ID or Payment Method ID is missing");
+//            }
+//          } else {
+//            throw new PlanDowngradeException("Cannot Process Request");
+//          }
+//        }
+//      }
+//    }
+//  }
+//  public void startUpcomingSubscriptionStripe(Long companyId, String companyName, String email)
+//      throws PlanDowngradeException, Exception {
+//    List<com.quantumai.customer.entity.Subscription> subscriptionList =
+//        subscriptionRepository.findByCompanyId(companyId);
+//    Optional<com.quantumai.customer.entity.Subscription> optionalUpcomingPlan =
+//        subscriptionRepository.findByCompanyIdAndStatus(companyId, SubscriptionEnum.UPCOMING);
+//    Optional<com.quantumai.customer.entity.Subscription> optionalCurrentPlan =
+//        subscriptionRepository.findByCompanyIdAndStatus(companyId, SubscriptionEnum.ACTIVE);
+//
+//
+//
+//
+//    if (optionalUpcomingPlan.isPresent()) {
+//
+//      Optional<CustomerStripeDetails> optionalCustomerStripeDetails =
+//          customerStripeDetailsRepository.findByCompanyId(companyId);
+//      if (optionalCustomerStripeDetails.isPresent()) {
+//
+//        if (optionalCurrentPlan.isPresent()) {
+//          com.quantumai.customer.entity.Subscription currentSubscription =
+//              optionalCurrentPlan.get();
+//          com.quantumai.customer.entity.Subscription upcomingSubscription =
+//              optionalUpcomingPlan.get();
+//          System.out.println(
+//              "=======> Current Person "
+//                  + currentSubscription.getPerson()
+//                  + " Upcoming Person "
+//                  + upcomingSubscription.getPerson());
+//          if (currentSubscription.getSubscriptionPlan() == SubscriptionPlan.MONTHLY
+//              && upcomingSubscription.getSubscriptionPlan() == SubscriptionPlan.MONTHLY
+//              && upcomingSubscription.getPerson() >= currentSubscription.getPerson()) {
+//
+//            String stripeCustomerId = optionalCustomerStripeDetails.get().getCustomerId();
+//            String paymentMethodId = optionalCustomerStripeDetails.get().getPaymentMethodId();
+//            Double amountPerPerson;
+//            Long totalAmount;
+//            if(currentSubscription.getSubscriptionName().equals("Growth") && upcomingSubscription.getSubscriptionName().equals("Scale")){
+//              int currentSeats = currentSubscription.getPerson();
+//              int upcomingSeats = upcomingSubscription.getPerson();
+//              double total = 0;
+//              // Existing seats pay the price difference for the plan upgrade
+//              double upgradeCost = currentSeats * (scaleMonthlyPrice - growthMonthlyPrice);
+//
+//              // Newly added seats pay the full new plan price
+//              int addedSeats = Math.max(0, upcomingSeats - currentSeats);
+//              double newSeatsCost = addedSeats * scaleMonthlyPrice;
+//
+//              total = upgradeCost + newSeatsCost;
+//              totalAmount=BigDecimal.valueOf(total).longValue();
+//
+//
+//
+//            }
+//           else if((currentSubscription.getSubscriptionName().equals("Scale") && upcomingSubscription.getSubscriptionName().equals("Scale")&&(upcomingSubscription.getPerson().equals(currentSubscription.getPerson())))||(currentSubscription.getSubscriptionName().equals("Growth") && upcomingSubscription.getSubscriptionName().equals("Growth")&&(upcomingSubscription.getPerson().equals(currentSubscription.getPerson())))||(currentSubscription.getSubscriptionName().equals("Scale") && upcomingSubscription.getSubscriptionName().equals("Growth"))){
+//              throw new PlanDowngradeException("Cannot Process Request");
+//
+//            }else{
+//
+//            // Get the saved payment method ID
+//
+//            amountPerPerson =
+//                upcomingSubscription.getAmount() / upcomingSubscription.getPerson();
+//            totalAmount =
+//                (upcomingSubscription.getPerson() - currentSubscription.getPerson())
+//                    * amountPerPerson.longValue();
+//            }
+//            long amountInCents = BigDecimal.valueOf(totalAmount)
+//                    .multiply(BigDecimal.valueOf(100))
+//                    .setScale(0, RoundingMode.HALF_UP)
+//                    .longValueExact();
+//
+//
+//
+//            if (amountInCents < 50) {
+//              // Nothing (or too little) to charge now: skip the PaymentIntent
+//              // and just update the subscription / handle at next invoice
+//              return;
+//            }
+//
+//            if (stripeCustomerId != null && paymentMethodId != null) {
+//              // Call function to create payment
+//              PaymentIntentCreateParams params =
+//                  PaymentIntentCreateParams.builder()
+//                      .setCustomer(stripeCustomerId) // Set customer ID
+//                      .setAmount(totalAmount * 100) // Convert amount to cents
+//                      .setCurrency("usd") // Change as per your currency
+//                      .setPaymentMethod(paymentMethodId) // Use the saved card
+//                      .setConfirm(true) // Confirm payment immediately
+//                      .setOffSession(
+//                          true) // Use for subscriptions to charge without user interaction
+//                      .build();
+//              log.info("PaymentIntentCreateParams: " + params.toString());
+//              PaymentIntent paymentIntent = PaymentIntent.create(params);
+//              // Off-session confirm has no subscription invoice, so invoice.payment_succeeded
+//              // never fires. Apply the result here; the webhook often arrives before commit.
+//              if (!"succeeded".equals(paymentIntent.getStatus())) {
+//                throw new Exception(
+//                    "Payment was not completed. Status: " + paymentIntent.getStatus());
+//              }
+//              System.out.println("Payment successful. PaymentIntent ID: " + paymentIntent.getId());
+//
+//              Payment payment = new Payment();
+//              payment.setPaymentStatus(PaymentStatus.PAID);
+//              Long invoiceSeq = invoiceService.getNextInvoiceSequence();
+//              payment.setPaymentId("INV-"+invoiceSeq);
+//              payment.setPaymentType(PaymentType.CREDIT_CARD);
+//              payment.setDescription("Subscription Payment");
+//              payment.setCompanyId(companyId);
+//              payment.setAmount(totalAmount.doubleValue());
+//              payment.setPlanSelected(SubscriptionPlan.MONTHLY);
+//              payment.setPerson(upcomingSubscription.getPerson() - currentSubscription.getPerson());
+//              payment.setTransactionDate(LocalDateTime.now());
+//              applyPaymentBillingPeriod(payment, currentSubscription);
+//
+//              payment.setPaymentIntentId(paymentIntent.getId());
+//              if (paymentIntent.getLatestCharge() != null&& paymentIntent.getLatestChargeObject()!=null) {
+//                payment.setChargeId(paymentIntent.getLatestChargeObject().getId());
+//              }
+//
+//              payment.setInvoiceId(paymentIntent.getInvoice());
+//              paymentRepository.save(payment);
+//
+//              upcomingSubscription.setStatus(SubscriptionEnum.ACTIVE);
+//              alignToCurrentBillingPeriod(upcomingSubscription, currentSubscription);
+//              preserveUpcomingPlanName(upcomingSubscription, currentSubscription);
+//              subscriptionRepository.save(upcomingSubscription);
+//              subscriptionRepository.delete(currentSubscription);
+//            } else {
+//              throw new Exception("Stripe Customer ID or Payment Method ID is missing");
+//            }
+//          } else if (currentSubscription.getSubscriptionPlan() == SubscriptionPlan.ANNUAL
+//              && upcomingSubscription.getSubscriptionPlan() == SubscriptionPlan.ANNUAL
+//              && upcomingSubscription.getPerson() > currentSubscription.getPerson()) {
+//
+//            String stripeCustomerId = optionalCustomerStripeDetails.get().getCustomerId();
+//
+//            // Get the saved payment method ID
+//            String paymentMethodId = optionalCustomerStripeDetails.get().getPaymentMethodId();
+//            //            int
+//            // leftMonths=currentSubscription.getExpiryDate().getMonthValue()-LocalDate.now().getMonthValue();
+//            long leftMonths =
+//                ChronoUnit.MONTHS.between(
+//                    LocalDate.now().withDayOfMonth(1),
+//                    currentSubscription.getExpiryDate().withDayOfMonth(1));
+//            long amount =
+//                (upcomingSubscription.getAmount().longValue() * leftMonths)
+//                    / (12L * upcomingSubscription.getPerson());
+//            int increasedPerson =
+//                upcomingSubscription.getPerson() - currentSubscription.getPerson();
+//            System.out.println(
+//                "leftMonths-->"
+//                    + leftMonths
+//                    + "Amount---------->"
+//                    + amount
+//                    + " increasedPerson--->"
+//                    + increasedPerson);
+//            if (stripeCustomerId != null && paymentMethodId != null) {
+//              // Call function to create payment
+//              PaymentIntentCreateParams params =
+//                  PaymentIntentCreateParams.builder()
+//                      .setCustomer(stripeCustomerId) // Set customer ID
+//                      .setAmount(amount * 100 * increasedPerson) // Convert amount to cents
+//                      .setCurrency("usd") // Change as per your currency
+//                      .setPaymentMethod(paymentMethodId) // Use the saved card
+//                      .setConfirm(true) // Confirm payment immediately
+//                      .setOffSession(
+//                          true) // Use for subscriptions to charge without user interaction
+//                      .build();
+//
+//              PaymentIntent paymentIntent = PaymentIntent.create(params);
+//              System.out.println("Payment successful. PaymentIntent ID: " + paymentIntent.getId());
+//
+//              Payment payment = new Payment();
+//              payment.setPaymentStatus(PaymentStatus.PENDING);
+//              Long invoiceSeq = invoiceService.getNextInvoiceSequence();
+//              payment.setPaymentId("INV-"+invoiceSeq);
+//              payment.setPaymentType(PaymentType.CREDIT_CARD);
+//              payment.setDescription("Subscription Payment");
+//              payment.setCompanyId(companyId);
+//              payment.setAmount(amount * 1.00 * increasedPerson);
+//              payment.setPerson(increasedPerson);
+//              applyPaymentBillingPeriod(payment, currentSubscription);
+//              payment.setPlanSelected(SubscriptionPlan.ANNUAL);
+//              payment.setTransactionDate(LocalDateTime.now());
+//              payment.setPaymentIntentId(paymentIntent.getId());
+//              if (paymentIntent.getLatestCharge() != null) {
+//                payment.setChargeId(paymentIntent.getLatestChargeObject().getId());
+//              }
+//
+//              // Set invoiceId from subscription’s invoice id
+//
+//                payment.setInvoiceId(paymentIntent.getInvoice());
+//
+//              paymentRepository.save(payment);
+//
+//              upcomingSubscription.setStatus(SubscriptionEnum.ACTIVE);
+//              alignToCurrentBillingPeriod(upcomingSubscription, currentSubscription);
+//              preserveUpcomingPlanName(upcomingSubscription, currentSubscription);
+//              subscriptionRepository.save(upcomingSubscription);
+//            } else {
+//              throw new Exception("Stripe Customer ID or Payment Method ID is missing");
+//            }
+//          }
+//
+//         else {
+//            throw new PlanDowngradeException("Cannot Process Request");
+//          }
+//        }
+//      }
+//    }
+//  }
+
+  /** Called after Stripe confirms payment (webhook) or when no charge is required. */
+  public void activateUpcomingSubscriptionOnPaymentSuccess(Long companyId) {
+    Optional<com.quantumai.customer.entity.Subscription> optionalUpcoming =
+        subscriptionRepository.findByCompanyIdAndStatus(companyId, SubscriptionEnum.UPCOMING);
+    Optional<com.quantumai.customer.entity.Subscription> optionalCurrent =
+        subscriptionRepository.findByCompanyIdAndStatus(companyId, SubscriptionEnum.ACTIVE);
+    if (optionalUpcoming.isEmpty() || optionalCurrent.isEmpty()) {
+      return;
+    }
+    com.quantumai.customer.entity.Subscription upcomingSubscription = optionalUpcoming.get();
+    com.quantumai.customer.entity.Subscription currentSubscription = optionalCurrent.get();
+    alignToCurrentBillingPeriod(upcomingSubscription, currentSubscription);
+    preserveUpcomingPlanName(upcomingSubscription, currentSubscription);
+    upcomingSubscription.setStatus(SubscriptionEnum.ACTIVE);
+    subscriptionRepository.save(upcomingSubscription);
+    if (currentSubscription.getSubscriptionPlan() == SubscriptionPlan.MONTHLY) {
+      subscriptionRepository.delete(currentSubscription);
+    } else {
+      currentSubscription.setStatus(SubscriptionEnum.EXPIRED);
+      subscriptionRepository.save(currentSubscription);
     }
   }
 
